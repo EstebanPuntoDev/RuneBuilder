@@ -200,3 +200,33 @@ export interface ImportResult {
   appliedPageName: string;
   warning: string;
 }
+
+export interface SkillCappedBuildVariant {
+  id: string;
+  label: string;
+  href: string;
+}
+
+export interface SkillCappedItemBlock {
+  title: string;
+  items: ItemEntry[];
+}
+
+export interface SkillCappedGuide {
+  url: string;
+  championKey: string;
+  championSlug: string;
+  role: string;
+  availableRoles: string[];
+  patch: string;
+  tier: string;
+  activeBuildId: string;
+  activeBuildName: string;
+  builds: SkillCappedBuildVariant[];
+  primaryStyleId: number;
+  subStyleId: number;
+  selectedPerkIds: number[];
+  spell1Key: string;
+  spell2Key: string;
+  itemBlocks: SkillCappedItemBlock[];
+}

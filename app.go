@@ -10,6 +10,7 @@ import (
 	"RuneBuilder/internal/gamedata"
 	"RuneBuilder/internal/lcu"
 	"RuneBuilder/internal/singleinstance"
+	"RuneBuilder/internal/skillcapped"
 	"RuneBuilder/internal/storage"
 	"RuneBuilder/internal/tray"
 
@@ -33,6 +34,7 @@ type App struct {
 	watcher       *lcu.Watcher
 	trayMgr       *tray.Manager
 	instanceGuard *singleinstance.Guard
+	skillCapped   *skillcapped.Service
 
 	mu       sync.Mutex
 	quitting bool
@@ -54,9 +56,10 @@ func NewApp() *App {
 	}
 
 	return &App{
-		appDataDir: appDir,
-		gameData:   gamedata.NewService(appDir),
-		store:      store,
+		appDataDir:  appDir,
+		gameData:    gamedata.NewService(appDir),
+		store:       store,
+		skillCapped: skillcapped.NewService(),
 	}
 }
 
@@ -241,6 +244,24 @@ func (a *App) GetGameData(lang string, forceRefresh bool) (*gamedata.GameDataBun
 		lang = a.store.GetSettings().Language
 	}
 	return a.gameData.GetBundle(lang, forceRefresh)
+}
+
+// --- Skill-Capped Guide Import Bindings ---
+
+func (a *App) cachedRuneTrees() []gamedata.RuneTree {
+	bundle, err := a.gameData.GetBundle(a.store.GetSettings().Language, false)
+	if err != nil || bundle == nil {
+		return nil
+	}
+	return bundle.RuneTrees
+}
+
+func (a *App) FetchSkillCappedGuide(championKey string, role string, buildID string) (*skillcapped.GuideResult, error) {
+	return a.skillCapped.FetchGuide(championKey, role, buildID, a.cachedRuneTrees())
+}
+
+func (a *App) FetchSkillCappedByURL(rawURL string) (*skillcapped.GuideResult, error) {
+	return a.skillCapped.FetchGuideByURL(rawURL, a.cachedRuneTrees())
 }
 
 // --- Storage / Library Bindings ---

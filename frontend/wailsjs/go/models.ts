@@ -435,6 +435,134 @@ export namespace main {
 
 }
 
+export namespace skillcapped {
+	
+	export class BuildVariant {
+	    id: string;
+	    label: string;
+	    href: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BuildVariant(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.href = source["href"];
+	    }
+	}
+	export class ItemEntry {
+	    id: number;
+	    count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ItemEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.count = source["count"];
+	    }
+	}
+	export class ItemBlock {
+	    title: string;
+	    items: ItemEntry[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ItemBlock(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.title = source["title"];
+	        this.items = this.convertValues(source["items"], ItemEntry);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class GuideResult {
+	    url: string;
+	    championKey: string;
+	    championSlug: string;
+	    role: string;
+	    availableRoles: string[];
+	    patch: string;
+	    tier: string;
+	    activeBuildId: string;
+	    activeBuildName: string;
+	    builds: BuildVariant[];
+	    primaryStyleId: number;
+	    subStyleId: number;
+	    selectedPerkIds: number[];
+	    spell1Key: string;
+	    spell2Key: string;
+	    itemBlocks: ItemBlock[];
+	
+	    static createFrom(source: any = {}) {
+	        return new GuideResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.championKey = source["championKey"];
+	        this.championSlug = source["championSlug"];
+	        this.role = source["role"];
+	        this.availableRoles = source["availableRoles"];
+	        this.patch = source["patch"];
+	        this.tier = source["tier"];
+	        this.activeBuildId = source["activeBuildId"];
+	        this.activeBuildName = source["activeBuildName"];
+	        this.builds = this.convertValues(source["builds"], BuildVariant);
+	        this.primaryStyleId = source["primaryStyleId"];
+	        this.subStyleId = source["subStyleId"];
+	        this.selectedPerkIds = source["selectedPerkIds"];
+	        this.spell1Key = source["spell1Key"];
+	        this.spell2Key = source["spell2Key"];
+	        this.itemBlocks = this.convertValues(source["itemBlocks"], ItemBlock);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+
+}
+
 export namespace storage {
 	
 	export class ItemEntry {

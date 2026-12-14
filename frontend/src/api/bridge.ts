@@ -7,10 +7,17 @@ import type {
   Library,
   RunePage,
   Settings,
+  SkillCappedGuide,
 } from '../types/models';
 
 interface WailsAppAPI {
   GetGameData(lang: string, forceRefresh: boolean): Promise<GameDataBundle>;
+  FetchSkillCappedGuide(
+    championKey: string,
+    role: string,
+    buildID: string,
+  ): Promise<SkillCappedGuide>;
+  FetchSkillCappedByURL(rawURL: string): Promise<SkillCappedGuide>;
   GetLibrary(): Promise<Library>;
   SaveSettings(settings: Settings): Promise<Settings>;
   ToggleFavoriteChampion(championID: number): Promise<number[]>;
@@ -58,6 +65,9 @@ function getApp(): WailsAppAPI {
 
 export const bridge = {
   getGameData: (lang: string, forceRefresh = false) => getApp().GetGameData(lang, forceRefresh),
+  fetchSkillCappedGuide: (championKey: string, role = '', buildID = '') =>
+    getApp().FetchSkillCappedGuide(championKey, role, buildID),
+  fetchSkillCappedByURL: (rawURL: string) => getApp().FetchSkillCappedByURL(rawURL),
   getLibrary: () => getApp().GetLibrary(),
   saveSettings: (settings: Settings) => getApp().SaveSettings(settings),
   toggleFavoriteChampion: (championID: number) => getApp().ToggleFavoriteChampion(championID),

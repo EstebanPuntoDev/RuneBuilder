@@ -563,6 +563,7 @@ func (s *Service) fetchItems(version, lang string) ([]Item, error) {
 			RequiredChampion string             `json:"requiredChampion"`
 			InStore          *bool              `json:"inStore"`
 			HideFromAll      bool               `json:"hideFromAll"`
+			SpecialRecipe    int                `json:"specialRecipe"`
 			From             []string           `json:"from"`
 			Into             []string           `json:"into"`
 			Depth            int                `json:"depth"`
@@ -584,14 +585,28 @@ func (s *Service) fetchItems(version, lang string) ([]Item, error) {
 		return nil, err
 	}
 
-	out := make([]Item, 0, 260)
+	// Collect names of transformed items (e.g. Seraph's Embrace -> Archangel's Staff,
+	// Muramana -> Manamune, Fimbulwinter -> Winter's Approach, Diadem of Songs -> Whispering Circlet)
+	// so users searching by the transformed name immediately find the purchasable store item.
+	transformedAliases := make(map[int][]string)
+	for idStr, raw := range payload.Data {
+		id, err := strconv.Atoi(idStr)
+		if err != nil || id >= 10000 || raw.SpecialRecipe <= 0 || raw.Name == "" {
+			continue
+		}
+		if raw.Maps["11"] || raw.Maps["12"] {
+			transformedAliases[raw.SpecialRecipe] = append(transformedAliases[raw.SpecialRecipe], raw.Name)
+		}
+	}
+
+	out := make([]Item, 0, 280)
 	for idStr, raw := range payload.Data {
 		id, err := strconv.Atoi(idStr)
 		if err != nil {
 			continue
 		}
-		// Exclude Arena/Special mode duplicates (IDs >= 7000 or >= 220000) and Ornn upgrades
-		if id >= 7000 || raw.RequiredAlly != "" || raw.RequiredChampion != "" {
+		// Exclude Arena/Swiftplay/Special mode duplicates (IDs >= 10000, e.g. 123xxx/22xxxx/32xxxx/66xxxx) and Ornn/champ-specific items
+		if id >= 10000 || raw.RequiredAlly != "" || raw.RequiredChampion != "" {
 			continue
 		}
 		if !raw.Gold.Purchasable || raw.HideFromAll {
@@ -609,10 +624,23 @@ func (s *Service) fetchItems(version, lang string) ([]Item, error) {
 		fromIDs := parseStringIntSlice(raw.From)
 		intoIDs := parseStringIntSlice(raw.Into)
 
+		plaintext := raw.Plaintext
+		if aliases := transformedAliases[id]; len(aliases) > 0 {
+			for _, alias := range aliases {
+				if !strings.Contains(strings.ToLower(plaintext), strings.ToLower(alias)) &&
+					!strings.Contains(strings.ToLower(raw.Name), strings.ToLower(alias)) {
+					if plaintext != "" {
+						plaintext += " · "
+					}
+					plaintext += alias
+				}
+			}
+		}
+
 		out = append(out, Item{
 			ID:          id,
 			Name:        raw.Name,
-			Plaintext:   raw.Plaintext,
+			Plaintext:   plaintext,
 			Description: raw.Description,
 			TotalGold:   raw.Gold.Total,
 			BaseGold:    raw.Gold.Base,
@@ -645,7 +673,7 @@ func parseStringIntSlice(in []string) []int {
 	}
 	out := make([]int, 0, len(in))
 	for _, s := range in {
-		if v, err := strconv.Atoi(s); err == nil && v < 7000 {
+		if v, err := strconv.Atoi(s); err == nil && v < 10000 {
 			out = append(out, v)
 		}
 	}
@@ -670,7 +698,7 @@ func (s *Service) httpGet(url string) ([]byte, error) {
 }
 
 func (s *Service) cachePath(version, lang string) string {
-	return filepath.Join(s.cacheDir, fmt.Sprintf("bundle_%s_%s.json", version, lang))
+	return filepath.Join(s.cacheDir, fmt.Sprintf("bundle_v2_%s_%s.json", version, lang))
 }
 
 func (s *Service) loadCache(version, lang string) (*GameDataBundle, error) {

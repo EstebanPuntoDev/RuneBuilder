@@ -14,6 +14,14 @@ export function ExportLibraryJSON() {
   return window['go']['main']['App']['ExportLibraryJSON']();
 }
 
+export function FetchSkillCappedByURL(arg1) {
+  return window['go']['main']['App']['FetchSkillCappedByURL'](arg1);
+}
+
+export function FetchSkillCappedGuide(arg1, arg2, arg3) {
+  return window['go']['main']['App']['FetchSkillCappedGuide'](arg1, arg2, arg3);
+}
+
 export function GetGameData(arg1, arg2) {
   return window['go']['main']['App']['GetGameData'](arg1, arg2);
 }

@@ -449,8 +449,9 @@ func (c *Client) SyncItemSets(sets []storage.ItemSet) error {
 				if cnt <= 0 {
 					cnt = 1
 				}
+				storeID := normalizeLCUItemID(it.ID)
 				lcuItems = append(lcuItems, map[string]any{
-					"id":    strconv.Itoa(it.ID),
+					"id":    strconv.Itoa(storeID),
 					"count": cnt,
 				})
 			}
@@ -488,4 +489,21 @@ func (c *Client) SyncItemSets(sets []storage.ItemSet) error {
 	}
 
 	return c.doJSON(http.MethodPut, path, payload, nil)
+}
+
+func normalizeLCUItemID(id int) int {
+	switch id {
+	case 3040:
+		return 3003 // Seraph's Embrace -> Archangel's Staff
+	case 3042:
+		return 3004 // Muramana -> Manamune
+	case 3121:
+		return 3119 // Fimbulwinter -> Winter's Approach
+	case 2530:
+		return 2526 // Diadem of Songs -> Whispering Circlet
+	case 3866, 3867:
+		return 3865 // Runic Compass / Bounty of Worlds -> World Atlas
+	default:
+		return id
+	}
 }

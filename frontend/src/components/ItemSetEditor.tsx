@@ -43,6 +43,15 @@ type DropTarget =
 
 type CategoryKey = 'all' | 'ad' | 'ap' | 'tank' | 'as' | 'crit' | 'boots' | 'support' | 'consumable';
 
+const TRANSFORMED_ITEM_TO_BASE: Record<number, number> = {
+  3040: 3003, // Seraph's Embrace -> Archangel's Staff
+  3042: 3004, // Muramana -> Manamune
+  3121: 3119, // Fimbulwinter -> Winter's Approach
+  2530: 2526, // Diadem of Songs -> Whispering Circlet
+  3866: 3865, // Runic Compass -> World Atlas
+  3867: 3865, // Bounty of Worlds -> World Atlas
+};
+
 function normalizeSearchText(s: string): string {
   return s
     .normalize('NFD')
@@ -101,6 +110,12 @@ export const ItemSetEditor: React.FC<ItemSetEditorProps> = ({
   const itemMap = useMemo(() => {
     const m = new Map<number, Item>();
     for (const it of items) m.set(it.id, it);
+    for (const [transformedId, baseId] of Object.entries(TRANSFORMED_ITEM_TO_BASE)) {
+      const base = m.get(baseId);
+      if (base && !m.has(Number(transformedId))) {
+        m.set(Number(transformedId), base);
+      }
+    }
     return m;
   }, [items]);
 

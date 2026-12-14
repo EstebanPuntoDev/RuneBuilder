@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CheckCircle2,
   ClipboardPaste,
+  CloudDownload,
   Compass,
   Download,
   Moon,
@@ -27,6 +28,7 @@ import {
   type Library,
   type RunePage,
   type Settings,
+  type SkillCappedGuide,
 } from './types/models';
 import { TitleBar } from './components/TitleBar';
 import { Sidebar } from './components/Sidebar';
@@ -34,6 +36,12 @@ import { RuneForge } from './components/RuneForge';
 import { ItemSetEditor } from './components/ItemSetEditor';
 import { SettingsModal } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
+import {
+  SkillCappedModal,
+  resolveOrderedSpells,
+  translateBlockTitle,
+  type SkillCappedImportOptions,
+} from './components/SkillCappedModal';
 
 interface Toast {
   id: number;
@@ -113,6 +121,7 @@ export function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [scOpen, setScOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [syncingItems, setSyncingItems] = useState(false);
   const [loadError, setLoadError] = useState<string>('');
@@ -704,6 +713,127 @@ export function App() {
     }
   };
 
+  const handleImportSkillCappedGuides = async (
+    guides: SkillCappedGuide[],
+    opts: SkillCappedImportOptions,
+  ) => {
+    if (!gameData || !library || guides.length === 0) return;
+
+    const roleDisplay = (r: string) => {
+      switch (r.toLowerCase()) {
+        case 'top':
+          return 'Top';
+        case 'jungle':
+          return 'Jungle';
+        case 'mid':
+          return 'Mid';
+        case 'adc':
+          return 'ADC';
+        case 'support':
+          return 'Support';
+        default:
+          return r ? r.toUpperCase() : 'SR';
+      }
+    };
+
+    let targetChampId = selectedChampionId;
+    let firstCreatedPageId = '';
+    let firstCreatedItemSetId = '';
+    let lastLabel = '';
+
+    for (let idx = 0; idx < guides.length; idx++) {
+      const g = guides[idx];
+      const matchedChamp = gameData.champions.find(
+        (c) =>
+          c.key.toLowerCase() === g.championKey.toLowerCase() ||
+          c.key.toLowerCase() === g.championSlug.toLowerCase(),
+      );
+      const champId = matchedChamp?.id ?? selectedChampionId;
+      targetChampId = champId;
+
+      const roleLbl = roleDisplay(g.role);
+      const buildTitle = g.activeBuildName || 'Recommended Build';
+      const displayName = `SC ${roleLbl} · ${buildTitle}`;
+      lastLabel = displayName;
+
+      let linkedItemSetId = '';
+      if (opts.includeItems && g.itemBlocks.length > 0) {
+        const now = Date.now() + idx * 10;
+        const newSet: ItemSet = {
+          id: '',
+          title: displayName,
+          championId: champId,
+          map: 'SR',
+          blocks: g.itemBlocks.map((b, bIdx) => ({
+            id: `blk-sc-${now}-${bIdx}`,
+            title: translateBlockTitle(b.title, opts.translateBlocks),
+            items: b.items.map((entry) => ({ id: entry.id, count: entry.count || 1 })),
+          })),
+          tags: ['Skill-Capped', roleLbl],
+          notes: g.patch ? `${g.url} (Patch ${g.patch})` : g.url,
+          createdAt: 0,
+          updatedAt: 0,
+        };
+        const savedSet = await bridge.saveItemSet(newSet);
+        linkedItemSetId = savedSet.id;
+        if (!firstCreatedItemSetId) firstCreatedItemSetId = savedSet.id;
+      }
+
+      if (opts.includeRunes) {
+        const [s1, s2] = resolveOrderedSpells(
+          g.spell1Key,
+          g.spell2Key,
+          gameData.summonerSpells,
+          library.settings.flashKey,
+        );
+        const perks = new Array<number>(9).fill(0);
+        for (let i = 0; i < 9; i++) {
+          perks[i] = g.selectedPerkIds[i] ?? 0;
+        }
+        const newPage: RunePage = {
+          id: '',
+          name: displayName,
+          championId: champId,
+          primaryStyleId: g.primaryStyleId || gameData.runeTrees[0]?.id || 8000,
+          subStyleId: g.subStyleId || gameData.runeTrees[1]?.id || 8100,
+          selectedPerkIds: perks,
+          spell1Id: s1?.id ?? 0,
+          spell2Id: s2?.id ?? 0,
+          linkedItemSetId,
+          tags: ['Skill-Capped', roleLbl],
+          notes: g.patch ? `${g.url} (Patch ${g.patch})` : g.url,
+          mode: 'SR',
+          isPrimary: opts.markPrimary && idx === 0 && champId > 0,
+          createdAt: 0,
+          updatedAt: 0,
+        };
+        const savedPage = await bridge.saveRunePage(newPage);
+        if (!firstCreatedPageId) firstCreatedPageId = savedPage.id;
+      }
+    }
+
+    await reloadLibrary();
+    setSelectedChampionId(targetChampId);
+    if (firstCreatedItemSetId) {
+      lastItemSetByChampRef.current[targetChampId] = firstCreatedItemSetId;
+      setActiveItemSetId(firstCreatedItemSetId);
+    }
+    if (firstCreatedPageId) {
+      lastRunePageByChampRef.current[targetChampId] = firstCreatedPageId;
+      setActiveRunePageId(firstCreatedPageId);
+      setActiveTab('runes');
+    } else if (firstCreatedItemSetId) {
+      setActiveTab('items');
+    }
+
+    pushToast(
+      guides.length > 1
+        ? t('scImportedAllToast', { n: guides.length })
+        : t('scImportedToast', { name: lastLabel }),
+      'success',
+    );
+  };
+
   // --- LCU Actions ---
   const handleImportRunePageToLol = async (page: RunePage) => {
     setImporting(true);
@@ -938,6 +1068,14 @@ export function App() {
                 </div>
 
                 <div className="stage-actions">
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => setScOpen(true)}
+                    title={t('importSkillCappedTitle')}
+                  >
+                    <CloudDownload size={13} />
+                    {t('importSkillCapped')}
+                  </button>
                   {activeTab === 'runes' ? (
                     <>
                       <button
@@ -1235,6 +1373,19 @@ export function App() {
             </div>
           </main>
         </div>
+      )}
+
+      {scOpen && library && gameData && (
+        <SkillCappedModal
+          selectedChampion={selectedChampion}
+          gameData={gameData}
+          flashKey={library.settings.flashKey}
+          language={language}
+          existingPagesCountForChamp={champRunePages.length}
+          onImportGuides={handleImportSkillCappedGuides}
+          onClose={() => setScOpen(false)}
+          t={t}
+        />
       )}
 
       {settingsOpen && library && gameData && (
