@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   ClipboardPaste,
   CloudDownload,
@@ -12,6 +13,7 @@ import {
   ShieldAlert,
   Sparkles,
   Star,
+  X,
   ZoomIn,
 } from 'lucide-react';
 import { bridge } from './api/bridge';
@@ -42,6 +44,7 @@ import {
   translateBlockTitle,
   type SkillCappedImportOptions,
 } from './components/SkillCappedModal';
+import { SkillCappedNotes, type NotesSectionFilter } from './components/SkillCappedNotes';
 
 interface Toast {
   id: number;
@@ -96,6 +99,52 @@ function isRunePageModified(draft: RunePage, saved: RunePage): boolean {
   );
 }
 
+function isSameSkillCappedItemSet(existing: ItemSet, candidate: ItemSet): boolean {
+  if (existing.championId !== candidate.championId || existing.map !== candidate.map) {
+    return false;
+  }
+  if (existing.blocks.length !== candidate.blocks.length) {
+    return false;
+  }
+  for (let i = 0; i < existing.blocks.length; i++) {
+    const a = existing.blocks[i];
+    const b = candidate.blocks[i];
+    if (a.title.trim().toLowerCase() !== b.title.trim().toLowerCase()) {
+      return false;
+    }
+    if (a.items.length !== b.items.length) {
+      return false;
+    }
+    for (let j = 0; j < a.items.length; j++) {
+      const aCount = a.items[j].count || 1;
+      const bCount = b.items[j].count || 1;
+      if (a.items[j].id !== b.items[j].id || aCount !== bCount) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function isSameSkillCappedRunePage(existing: RunePage, candidate: RunePage): boolean {
+  if (
+    existing.championId !== candidate.championId ||
+    existing.mode !== candidate.mode ||
+    existing.primaryStyleId !== candidate.primaryStyleId ||
+    existing.subStyleId !== candidate.subStyleId ||
+    existing.spell1Id !== candidate.spell1Id ||
+    existing.spell2Id !== candidate.spell2Id
+  ) {
+    return false;
+  }
+  for (let i = 0; i < 9; i++) {
+    if ((existing.selectedPerkIds?.[i] ?? 0) !== (candidate.selectedPerkIds?.[i] ?? 0)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function App() {
   const [gameData, setGameData] = useState<GameDataBundle | null>(null);
   const [library, setLibrary] = useState<Library | null>(null);
@@ -105,9 +154,10 @@ export function App() {
   const [zoomHudVisible, setZoomHudVisible] = useState(false);
 
   const [selectedChampionId, setSelectedChampionId] = useState<number>(0);
-  const [activeTab, setActiveTab] = useState<'runes' | 'items'>('runes');
+  const [activeTab, setActiveTab] = useState<'runes' | 'items' | 'notes'>('runes');
   const [activeRunePageId, setActiveRunePageId] = useState<string>('');
   const [activeItemSetId, setActiveItemSetId] = useState<string>('');
+  const [scGuideCache, setScGuideCache] = useState<Record<string, SkillCappedGuide>>({});
 
   const [runePageDrafts, setRunePageDrafts] = useState<Record<string, RunePage>>({});
   const [itemSetDrafts, setItemSetDrafts] = useState<Record<string, ItemSet>>({});
@@ -122,6 +172,9 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [scOpen, setScOpen] = useState(false);
+  const [overlayMode, setOverlayMode] = useState(false);
+  const [overlayTab, setOverlayTab] = useState<'sc' | 'personal'>('sc');
+  const [notesSectionFilter, setNotesSectionFilter] = useState<NotesSectionFilter>('all');
   const [importing, setImporting] = useState(false);
   const [syncingItems, setSyncingItems] = useState(false);
   const [loadError, setLoadError] = useState<string>('');
@@ -268,10 +321,20 @@ export function App() {
       }
     });
 
+    const unsubOverlay = bridge.onEvent('app:overlay', (open: boolean) => {
+      setOverlayMode(Boolean(open));
+      if (open) {
+        setSettingsOpen(false);
+        setCmdOpen(false);
+        setScOpen(false);
+      }
+    });
+
     return () => {
       unsubStatus();
       unsubDormant();
       unsubAutoImport();
+      unsubOverlay();
     };
   }, [pushToast]);
 
@@ -323,6 +386,19 @@ export function App() {
       window.removeEventListener('wheel', onWheel);
     };
   }, [applyZoom]);
+
+  // Close overlay quickly with Escape
+  useEffect(() => {
+    if (!overlayMode) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        void bridge.closeNotesOverlay();
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [overlayMode]);
 
   const selectedChampion = useMemo(
     () => gameData?.champions.find((c) => c.id === selectedChampionId),
@@ -736,10 +812,15 @@ export function App() {
       }
     };
 
+    const knownItemSets = [...library.itemSets];
+    const knownRunePages = [...library.runePages];
+
     let targetChampId = selectedChampionId;
-    let firstCreatedPageId = '';
-    let firstCreatedItemSetId = '';
+    let firstSelectedPageId = '';
+    let firstSelectedItemSetId = '';
     let lastLabel = '';
+    let createdCount = 0;
+    let skippedCount = 0;
 
     for (let idx = 0; idx < guides.length; idx++) {
       const g = guides[idx];
@@ -759,7 +840,7 @@ export function App() {
       let linkedItemSetId = '';
       if (opts.includeItems && g.itemBlocks.length > 0) {
         const now = Date.now() + idx * 10;
-        const newSet: ItemSet = {
+        const candidateSet: ItemSet = {
           id: '',
           title: displayName,
           championId: champId,
@@ -774,9 +855,18 @@ export function App() {
           createdAt: 0,
           updatedAt: 0,
         };
-        const savedSet = await bridge.saveItemSet(newSet);
-        linkedItemSetId = savedSet.id;
-        if (!firstCreatedItemSetId) firstCreatedItemSetId = savedSet.id;
+        const existingSet = knownItemSets.find((s) => isSameSkillCappedItemSet(s, candidateSet));
+        if (existingSet) {
+          linkedItemSetId = existingSet.id;
+          if (!firstSelectedItemSetId) firstSelectedItemSetId = existingSet.id;
+          skippedCount++;
+        } else {
+          const savedSet = await bridge.saveItemSet(candidateSet);
+          knownItemSets.push(savedSet);
+          linkedItemSetId = savedSet.id;
+          if (!firstSelectedItemSetId) firstSelectedItemSetId = savedSet.id;
+          createdCount++;
+        }
       }
 
       if (opts.includeRunes) {
@@ -790,7 +880,7 @@ export function App() {
         for (let i = 0; i < 9; i++) {
           perks[i] = g.selectedPerkIds[i] ?? 0;
         }
-        const newPage: RunePage = {
+        const candidatePage: RunePage = {
           id: '',
           name: displayName,
           championId: champId,
@@ -807,31 +897,52 @@ export function App() {
           createdAt: 0,
           updatedAt: 0,
         };
-        const savedPage = await bridge.saveRunePage(newPage);
-        if (!firstCreatedPageId) firstCreatedPageId = savedPage.id;
+        const existingPage = knownRunePages.find((p) =>
+          isSameSkillCappedRunePage(p, candidatePage),
+        );
+        if (existingPage) {
+          if (!firstSelectedPageId) firstSelectedPageId = existingPage.id;
+          skippedCount++;
+        } else {
+          const savedPage = await bridge.saveRunePage(candidatePage);
+          knownRunePages.push(savedPage);
+          if (!firstSelectedPageId) firstSelectedPageId = savedPage.id;
+          createdCount++;
+        }
       }
     }
 
-    await reloadLibrary();
-    setSelectedChampionId(targetChampId);
-    if (firstCreatedItemSetId) {
-      lastItemSetByChampRef.current[targetChampId] = firstCreatedItemSetId;
-      setActiveItemSetId(firstCreatedItemSetId);
+    if (createdCount > 0) {
+      await reloadLibrary();
     }
-    if (firstCreatedPageId) {
-      lastRunePageByChampRef.current[targetChampId] = firstCreatedPageId;
-      setActiveRunePageId(firstCreatedPageId);
+    setSelectedChampionId(targetChampId);
+    if (firstSelectedItemSetId) {
+      lastItemSetByChampRef.current[targetChampId] = firstSelectedItemSetId;
+      setActiveItemSetId(firstSelectedItemSetId);
+    }
+    if (firstSelectedPageId) {
+      lastRunePageByChampRef.current[targetChampId] = firstSelectedPageId;
+      setActiveRunePageId(firstSelectedPageId);
       setActiveTab('runes');
-    } else if (firstCreatedItemSetId) {
+    } else if (firstSelectedItemSetId) {
       setActiveTab('items');
     }
 
-    pushToast(
-      guides.length > 1
-        ? t('scImportedAllToast', { n: guides.length })
-        : t('scImportedToast', { name: lastLabel }),
-      'success',
-    );
+    if (createdCount === 0 && skippedCount > 0) {
+      pushToast(t('scAlreadyImportedToast'), 'info');
+    } else if (skippedCount > 0) {
+      pushToast(
+        t('scImportedWithSkippedToast', { created: createdCount, skipped: skippedCount }),
+        'success',
+      );
+    } else {
+      pushToast(
+        guides.length > 1
+          ? t('scImportedAllToast', { n: guides.length })
+          : t('scImportedToast', { name: lastLabel }),
+        'success',
+      );
+    }
   };
 
   // --- LCU Actions ---
@@ -959,6 +1070,101 @@ export function App() {
     selectedChampionId > 0 &&
     (library?.settings.favoriteChampionIds ?? []).includes(selectedChampionId);
 
+  if (overlayMode && gameData && library) {
+    const overlayHotkey = library.settings.overlayHotkey || 'Ctrl+X';
+    const personalNotesPages = champRunePages.filter((p) => (p.notes ?? '').trim().length > 0);
+    return (
+      <div className="overlay-shell">
+        <header className="overlay-header">
+          <div className="overlay-champ">
+            {selectedChampion ? (
+              <img
+                src={selectedChampion.iconUrl}
+                alt={selectedChampion.name}
+                className="overlay-champ-avatar"
+              />
+            ) : (
+              <BookOpen size={16} color="#c8aa6e" />
+            )}
+            <span className="overlay-champ-name">
+              {selectedChampion ? selectedChampion.name : t('scNotesTitle')}
+            </span>
+          </div>
+
+          <div className="segmented no-drag">
+            <button
+              className={overlayTab === 'sc' ? 'active' : ''}
+              onClick={() => setOverlayTab('sc')}
+            >
+              {t('tabScNotes')}
+            </button>
+            <button
+              className={overlayTab === 'personal' ? 'active' : ''}
+              onClick={() => setOverlayTab('personal')}
+            >
+              {t('overlayMyNotes')}
+              {personalNotesPages.length > 0 ? ` (${personalNotesPages.length})` : ''}
+            </button>
+          </div>
+
+          <div className="overlay-right no-drag">
+            <span className="kbd-hint">{t('overlayCloseHint', { key: overlayHotkey })}</span>
+            <button
+              className="win-btn close"
+              onClick={() => void bridge.closeNotesOverlay()}
+              aria-label={t('close')}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </header>
+
+        <div className="overlay-body">
+          {overlayTab === 'sc' ? (
+            <SkillCappedNotes
+              champion={selectedChampion}
+              gameData={gameData}
+              language={language}
+              compact
+              sectionFilter={notesSectionFilter}
+              onChangeSectionFilter={setNotesSectionFilter}
+              cachedGuide={
+                selectedChampion ? scGuideCache[selectedChampion.key.toLowerCase()] : undefined
+              }
+              existingPagesCountForChamp={champRunePages.length}
+              onCacheGuide={(key, g) =>
+                setScGuideCache((prev) => ({ ...prev, [key]: g }))
+              }
+              onImportGuide={handleImportSkillCappedGuides}
+              t={t}
+            />
+          ) : personalNotesPages.length === 0 ? (
+            <div className="empty-forge" style={{ minHeight: 240 }}>
+              <BookOpen size={24} color="#c8aa6e" />
+              <p>{t('overlayNoCustomNotes')}</p>
+            </div>
+          ) : (
+            <div className="sc-notes-cards-grid single-col">
+              {personalNotesPages.map((p) => (
+                <article key={p.id} className="sc-note-card">
+                  <div className="sc-note-card-head">
+                    <h4>
+                      {p.isPrimary ? '★ ' : ''}
+                      {p.name}
+                    </h4>
+                  </div>
+                  <div className="sc-note-body" style={{ whiteSpace: 'pre-wrap' }}>
+                    {p.notes}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <TitleBar
@@ -1076,26 +1282,7 @@ export function App() {
                     <CloudDownload size={13} />
                     {t('importSkillCapped')}
                   </button>
-                  {activeTab === 'runes' ? (
-                    <>
-                      <button
-                        className="btn btn-secondary"
-                        disabled={!lcuStatus.connected}
-                        onClick={handlePullFromLol}
-                        title={!lcuStatus.connected ? t('waitingClient') : t('pullFromLol')}
-                      >
-                        <Download size={13} />
-                        {t('pullFromLol')}
-                      </button>
-                      <button
-                        className="btn btn-brass"
-                        onClick={() => createNewRunePage(selectedChampionId)}
-                      >
-                        <Plus size={14} />
-                        {t('newRunePage')}
-                      </button>
-                    </>
-                  ) : (
+                  {activeTab === 'items' ? (
                     <>
                       <button
                         className="btn btn-secondary"
@@ -1123,6 +1310,25 @@ export function App() {
                         {t('newItemSet')}
                       </button>
                     </>
+                  ) : (
+                    <>
+                      <button
+                        className="btn btn-secondary"
+                        disabled={!lcuStatus.connected}
+                        onClick={handlePullFromLol}
+                        title={!lcuStatus.connected ? t('waitingClient') : t('pullFromLol')}
+                      >
+                        <Download size={13} />
+                        {t('pullFromLol')}
+                      </button>
+                      <button
+                        className="btn btn-brass"
+                        onClick={() => createNewRunePage(selectedChampionId)}
+                      >
+                        <Plus size={14} />
+                        {t('newRunePage')}
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -1144,6 +1350,15 @@ export function App() {
                   {t('tabItems')}
                   <span className="tab-count">{champItemSets.length}</span>
                 </button>
+                {selectedChampion && (
+                  <button
+                    className={`stage-tab ${activeTab === 'notes' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('notes')}
+                  >
+                    <BookOpen size={14} />
+                    {t('tabScNotes')}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1282,7 +1497,24 @@ export function App() {
 
             {/* Main Editor Workspace */}
             <div className="stage-content">
-              {activeTab === 'runes' ? (
+              {activeTab === 'notes' ? (
+                <SkillCappedNotes
+                  champion={selectedChampion}
+                  gameData={gameData}
+                  language={language}
+                  sectionFilter={notesSectionFilter}
+                  onChangeSectionFilter={setNotesSectionFilter}
+                  cachedGuide={
+                    selectedChampion ? scGuideCache[selectedChampion.key.toLowerCase()] : undefined
+                  }
+                  existingPagesCountForChamp={champRunePages.length}
+                  onCacheGuide={(key, g) =>
+                    setScGuideCache((prev) => ({ ...prev, [key]: g }))
+                  }
+                  onImportGuide={handleImportSkillCappedGuides}
+                  t={t}
+                />
+              ) : activeTab === 'runes' ? (
                 draftPage ? (
                   <RuneForge
                     page={draftPage}

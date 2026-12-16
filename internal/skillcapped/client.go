@@ -3,6 +3,7 @@ package skillcapped
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,8 +19,21 @@ import (
 const baseGuidesURL = "https://www.skill-capped.com/lol/guides/builds"
 
 var (
-	nextFPushRe = regexp.MustCompile(`self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)`)
-	titlePatchRe = regexp.MustCompile(`Patch\s+([0-9]+\.[0-9]+)`)
+	nextFPushRe    = regexp.MustCompile(`self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)`)
+	titlePatchRe   = regexp.MustCompile(`Patch\s+([0-9]+\.[0-9]+)`)
+	flightTextRe   = regexp.MustCompile(`([0-9a-f]+):T([0-9a-f]+),`)
+	scComboRe      = regexp.MustCompile(`<ScComboInline[^>]*steps=\{(\[[^\]]*\])\}[^>]*/?>`)
+	scAbilityRe    = regexp.MustCompile(`<ScAbilityInline[^/>]*spellKey="([^"]+)"[^>]*/?>`)
+	scItemInlineRe = regexp.MustCompile(`<ScItemInline[^>]*itemName="([^"]+)"[^>]*/?>`)
+	scRuneInlineRe = regexp.MustCompile(`<ScRuneInline[^>]*runeIdentifier="([^"]+)"[^>]*/?>`)
+	scChampRe      = regexp.MustCompile(`<ScChampionInline[^>]*championId="([^"]+)"[^>]*/?>`)
+	scSpanHighRe   = regexp.MustCompile(`(?is)<span[^>]*class(?:Name)?="[^"]*tip-highlight[^"]*"[^>]*>(.*?)</span>`)
+	scSpanColorRe  = regexp.MustCompile(`(?is)<span[^>]*style=\{\{[^}]*color:[^}]*\}\}[^>]*>(.*?)</span>`)
+	brTagRe        = regexp.MustCompile(`(?i)<br\s*/?>`)
+	closeBlockRe   = regexp.MustCompile(`(?i)</(?:p|div)>`)
+	liOpenRe       = regexp.MustCompile(`(?i)<li[^>]*>`)
+	anyTagRe       = regexp.MustCompile(`<[^>]+>`)
+	multiNewlineRe = regexp.MustCompile(`\n{3,}`)
 )
 
 var treeNameToID = map[string]int{
@@ -188,9 +202,37 @@ func ParseGuideHTML(htmlStr string, finalURL string, trees []gamedata.RuneTree) 
 		return nil, fmt.Errorf("esta página de Skill-Capped no contiene una guía de build disponible")
 	}
 
-	var bd rawBuildData
-	if err := json.Unmarshal([]byte(buildDataRaw), &bd); err != nil {
+	var bdRaw struct {
+		RunesV3         json.RawMessage `json:"runesv3"`
+		Skills          json.RawMessage `json:"skills"`
+		ItemsSimpleV1   json.RawMessage `json:"itemsSimpleV1"`
+		ItemsAdvancedV1 json.RawMessage `json:"itemsAdvancedV1"`
+	}
+	if err := json.Unmarshal([]byte(buildDataRaw), &bdRaw); err != nil {
 		return nil, fmt.Errorf("error interpretando buildData de Skill-Capped: %w", err)
+	}
+
+	var bd rawBuildData
+	if len(bdRaw.RunesV3) > 0 {
+		var r rawRunesV3
+		if json.Unmarshal(bdRaw.RunesV3, &r) == nil {
+			bd.RunesV3 = &r
+		}
+	}
+	if len(bdRaw.Skills) > 0 {
+		_ = json.Unmarshal(bdRaw.Skills, &bd.Skills)
+	}
+	if len(bdRaw.ItemsSimpleV1) > 0 {
+		var s rawItemsSimpleV1
+		if json.Unmarshal(bdRaw.ItemsSimpleV1, &s) == nil {
+			bd.ItemsSimpleV1 = &s
+		}
+	}
+	if len(bdRaw.ItemsAdvancedV1) > 0 {
+		var a rawItemsAdvancedV1
+		if json.Unmarshal(bdRaw.ItemsAdvancedV1, &a) == nil {
+			bd.ItemsAdvancedV1 = &a
+		}
 	}
 
 	res := &GuideResult{
@@ -199,7 +241,12 @@ func ParseGuideHTML(htmlStr string, finalURL string, trees []gamedata.RuneTree) 
 		Builds:          []BuildVariant{},
 		SelectedPerkIDs: make([]int, 9),
 		ItemBlocks:      []ItemBlock{},
+		RuneNotes:       []RuneNote{},
+		ItemNotes:       []ItemNote{},
+		AdvancedNotes:   []ItemNote{},
 	}
+
+	flightRefs := parseFlightTextRefs(payload)
 
 	// Extract champion slug & role from finalURL path: /lol/guides/builds/{slug}/{role}/{buildId?}
 	if u, err := url.Parse(finalURL); err == nil {
@@ -328,60 +375,187 @@ func ParseGuideHTML(htmlStr string, finalURL string, trees []gamedata.RuneTree) 
 	}
 
 	// Parse Item Blocks (prefer itemsSimpleV1, fallback to itemsAdvancedV1)
+	var groupBlocks []ItemBlock
 	if bd.ItemsSimpleV1 != nil {
-		res.ItemBlocks = buildBlocksFromSimple(bd.ItemsSimpleV1)
+		groupBlocks = buildGroupBlocksFromSimple(bd.ItemsSimpleV1)
 	}
-	if len(res.ItemBlocks) == 0 && bd.ItemsAdvancedV1 != nil {
-		res.ItemBlocks = buildBlocksFromAdvanced(bd.ItemsAdvancedV1)
+	if len(groupBlocks) == 0 && bd.ItemsAdvancedV1 != nil {
+		groupBlocks = buildBlocksFromAdvanced(bd.ItemsAdvancedV1)
+	}
+
+	// Resolve Starter Items:
+	// 1. Explicit itemsSimpleV1.startingItems.items
+	// 2. Fallback to aggData.startingItemsTop[0] (used by Skill-Capped when startingItems is left empty, e.g. Ahri)
+	// 3. Fallback by role so a Starting Items block is always created
+	var agg rawAggData
+	if aggRaw, ok := extractJSONValueAfterKey(payload, `"aggData":`, 0); ok {
+		_ = json.Unmarshal([]byte(aggRaw), &agg)
+	}
+
+	// Fallback to aggData.summonerSpells when runesv3.summonerSpells is omitted (e.g. Qiyana Mid)
+	if res.Spell1Key == "" && len(agg.SummonerSpells) > 0 {
+		res.Spell1Key = normalizeSpellKey(agg.SummonerSpells[0])
+	}
+	if res.Spell2Key == "" && len(agg.SummonerSpells) > 1 {
+		res.Spell2Key = normalizeSpellKey(agg.SummonerSpells[1])
 	}
 
 	if res.Role == "" && len(res.AvailableRoles) > 0 {
 		res.Role = res.AvailableRoles[0]
 	}
 
+	starterItems := resolveStarterItems(bd.ItemsSimpleV1, &agg, res.Role)
+	if len(starterItems) > 0 {
+		res.ItemBlocks = append([]ItemBlock{{
+			Title: "Starting Items",
+			Items: starterItems,
+		}}, groupBlocks...)
+	} else {
+		res.ItemBlocks = groupBlocks
+	}
+
+	// Extract structured Skill-Capped notes (runes, skills, items, advanced analysis)
+	res.RuneNotes = extractRuneNotes(bd.RunesV3, flightRefs)
+	res.SkillGuide = extractSkillGuide(bd.Skills, flightRefs)
+	res.ItemNotes = extractItemNotes(bd.ItemsSimpleV1, starterItems, flightRefs)
+	res.AdvancedNotes = extractAdvancedNotes(bd.ItemsAdvancedV1, flightRefs)
+
 	return res, nil
+}
+
+type flexInt int
+
+func (f *flexInt) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	s = strings.Trim(s, `"`)
+	if v, err := strconv.Atoi(s); err == nil {
+		*f = flexInt(v)
+		return nil
+	}
+	*f = 0
+	return nil
+}
+
+func normalizeSpellKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "Summoner") {
+		return s
+	}
+	switch strings.ToLower(s) {
+	case "flash":
+		return "SummonerFlash"
+	case "ignite":
+		return "SummonerDot"
+	case "teleport", "tp":
+		return "SummonerTeleport"
+	case "ghost":
+		return "SummonerHaste"
+	case "exhaust":
+		return "SummonerExhaust"
+	case "barrier":
+		return "SummonerBarrier"
+	case "heal":
+		return "SummonerHeal"
+	case "cleanse":
+		return "SummonerBoost"
+	case "smite":
+		return "SummonerSmite"
+	case "mark", "snowball":
+		return "SummonerSnowball"
+	case "clarity":
+		return "SummonerMana"
+	default:
+		return s
+	}
 }
 
 type rawBuildData struct {
 	RunesV3         *rawRunesV3         `json:"runesv3"`
+	Skills          []rawSkillSet       `json:"skills"`
 	ItemsSimpleV1   *rawItemsSimpleV1   `json:"itemsSimpleV1"`
 	ItemsAdvancedV1 *rawItemsAdvancedV1 `json:"itemsAdvancedV1"`
 }
 
+type rawSkillSet struct {
+	Name     string   `json:"name"`
+	Priority []string `json:"priority"`
+	Order    []string `json:"order"`
+	Insights []struct {
+		Level  flexInt `json:"level"`
+		Spell  string  `json:"spell"`
+		Title  string  `json:"title"`
+		Reason string  `json:"reason"`
+	} `json:"insights"`
+}
+
 type rawRunesV3 struct {
 	Primary struct {
-		Tree          string `json:"tree"`
-		ActiveRuneIDs []int  `json:"activeRuneIds"`
+		Tree          string    `json:"tree"`
+		ActiveRuneIDs []flexInt `json:"activeRuneIds"`
 	} `json:"primary"`
 	Secondary struct {
-		Tree          string `json:"tree"`
-		ActiveRuneIDs []int  `json:"activeRuneIds"`
+		Tree          string    `json:"tree"`
+		ActiveRuneIDs []flexInt `json:"activeRuneIds"`
 	} `json:"secondary"`
+	RuneInsights *struct {
+		InsightsOrder []struct {
+			ID string `json:"id"`
+		} `json:"insightsOrder"`
+		Insights map[string]struct {
+			Tree         string  `json:"tree"`
+			RuneID       flexInt `json:"runeId"`
+			RuneID2      flexInt `json:"runeId2"`
+			InsightTitle string  `json:"insightTitle"`
+			Insight      string  `json:"insight"`
+		} `json:"insights"`
+	} `json:"runeInsights"`
 	Stats          []json.RawMessage `json:"stats"`
 	SummonerSpells []string          `json:"summonerSpells"`
 }
 
 type rawSimpleItem struct {
 	ItemID   json.RawMessage `json:"itemId"`
-	Quantity int             `json:"quantity"`
+	Quantity flexInt         `json:"quantity"`
 	ItemText string          `json:"itemText"`
 }
 
 type rawItemsSimpleV1 struct {
 	StartingItems struct {
-		Items []rawSimpleItem `json:"items"`
+		Items            []rawSimpleItem `json:"items"`
+		SectionExplainer string          `json:"sectionExplainer"`
 	} `json:"startingItems"`
 	ItemGroups []struct {
-		Title string          `json:"title"`
-		Items []rawSimpleItem `json:"items"`
+		Title         string          `json:"title"`
+		InsightHeader string          `json:"insightHeader"`
+		Insight       string          `json:"insight"`
+		Items         []rawSimpleItem `json:"items"`
 	} `json:"itemGroups"`
 }
 
+type rawAggData struct {
+	SummonerSpells   []string `json:"summonerSpells"`
+	StartingItemsTop []struct {
+		ItemIDs []json.RawMessage `json:"itemIds"`
+	} `json:"startingItemsTop"`
+}
+
 type rawItemsAdvancedV1 struct {
-	Layouts []struct {
+	SectionTitle string `json:"sectionTitle"`
+	Layouts      []struct {
 		Title       string `json:"title"`
 		ElementsTag string `json:"elementsTag"`
-		Elements    []struct {
+		Content     *struct {
+			ContentTitle string `json:"contentTitle"`
+			Content      string `json:"content"`
+		} `json:"content"`
+		Elements []struct {
 			Type   string          `json:"type"`
 			ItemID json.RawMessage `json:"itemId"`
 		} `json:"elements"`
@@ -417,7 +591,8 @@ func applyRunes(res *GuideResult, r *rawRunesV3, trees []gamedata.RuneTree) {
 	}
 
 	if primaryID == 0 {
-		for _, id := range r.Primary.ActiveRuneIDs {
+		for _, rawID := range r.Primary.ActiveRuneIDs {
+			id := int(rawID)
 			if info, ok := runeToTreeAndSlot[id]; ok {
 				primaryID = info[0]
 				break
@@ -425,7 +600,8 @@ func applyRunes(res *GuideResult, r *rawRunesV3, trees []gamedata.RuneTree) {
 		}
 	}
 	if subID == 0 {
-		for _, id := range r.Secondary.ActiveRuneIDs {
+		for _, rawID := range r.Secondary.ActiveRuneIDs {
+			id := int(rawID)
 			if info, ok := runeToTreeAndSlot[id]; ok {
 				subID = info[0]
 				break
@@ -440,7 +616,8 @@ func applyRunes(res *GuideResult, r *rawRunesV3, trees []gamedata.RuneTree) {
 	// Any ID not yet present in the local Data Dragon cache fills the first open primary slot.
 	primarySlots := [4]int{}
 	var unmatchedPrimary []int
-	for _, id := range r.Primary.ActiveRuneIDs {
+	for _, rawID := range r.Primary.ActiveRuneIDs {
+		id := int(rawID)
 		if id <= 0 {
 			continue
 		}
@@ -468,7 +645,8 @@ func applyRunes(res *GuideResult, r *rawRunesV3, trees []gamedata.RuneTree) {
 		row int
 	}
 	secList := make([]secEntry, 0, len(r.Secondary.ActiveRuneIDs))
-	for _, id := range r.Secondary.ActiveRuneIDs {
+	for _, rawID := range r.Secondary.ActiveRuneIDs {
+		id := int(rawID)
 		if id <= 0 {
 			continue
 		}
@@ -494,36 +672,80 @@ func applyRunes(res *GuideResult, r *rawRunesV3, trees []gamedata.RuneTree) {
 
 	// Summoner spells
 	if len(r.SummonerSpells) > 0 {
-		res.Spell1Key = strings.TrimSpace(r.SummonerSpells[0])
+		res.Spell1Key = normalizeSpellKey(r.SummonerSpells[0])
 	}
 	if len(r.SummonerSpells) > 1 {
-		res.Spell2Key = strings.TrimSpace(r.SummonerSpells[1])
+		res.Spell2Key = normalizeSpellKey(r.SummonerSpells[1])
 	}
 }
 
-func buildBlocksFromSimple(simple *rawItemsSimpleV1) []ItemBlock {
-	var blocks []ItemBlock
-
-	if len(simple.StartingItems.Items) > 0 {
+func resolveStarterItems(simple *rawItemsSimpleV1, agg *rawAggData, role string) []ItemEntry {
+	// 1. Explicit startingItems from itemsSimpleV1
+	if simple != nil && len(simple.StartingItems.Items) > 0 {
 		entries := make([]ItemEntry, 0, len(simple.StartingItems.Items))
+		indexByID := make(map[int]int)
 		for _, it := range simple.StartingItems.Items {
 			id := normalizeStoreItemID(parseFlexibleInt(it.ItemID))
 			if id <= 0 {
 				continue
 			}
-			qty := it.Quantity
+			qty := int(it.Quantity)
 			if qty <= 0 {
 				qty = 1
 			}
-			entries = append(entries, ItemEntry{ID: id, Count: qty})
+			if idx, exists := indexByID[id]; exists {
+				entries[idx].Count += qty
+			} else {
+				indexByID[id] = len(entries)
+				entries = append(entries, ItemEntry{ID: id, Count: qty})
+			}
 		}
 		if len(entries) > 0 {
-			blocks = append(blocks, ItemBlock{
-				Title: "Starting Items",
-				Items: entries,
-			})
+			return entries
 		}
 	}
+
+	// 2. Fallback to Skill-Capped's top aggregated starting items (e.g. Doran's Ring + 2x Health Potion)
+	if agg != nil {
+		for _, candidate := range agg.StartingItemsTop {
+			if len(candidate.ItemIDs) == 0 {
+				continue
+			}
+			entries := make([]ItemEntry, 0, len(candidate.ItemIDs))
+			indexByID := make(map[int]int)
+			for _, rawID := range candidate.ItemIDs {
+				id := normalizeStoreItemID(parseFlexibleInt(rawID))
+				if id <= 0 {
+					continue
+				}
+				if idx, exists := indexByID[id]; exists {
+					entries[idx].Count++
+				} else {
+					indexByID[id] = len(entries)
+					entries = append(entries, ItemEntry{ID: id, Count: 1})
+				}
+			}
+			if len(entries) > 0 {
+				return entries
+			}
+		}
+	}
+
+	// 3. Final fallback by role so a Starting Items block is always present
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "support":
+		return []ItemEntry{{ID: 3865, Count: 1}, {ID: 2003, Count: 2}}
+	case "jungle":
+		return []ItemEntry{{ID: 1101, Count: 1}, {ID: 2003, Count: 1}}
+	case "mid":
+		return []ItemEntry{{ID: 1056, Count: 1}, {ID: 2003, Count: 2}}
+	default:
+		return []ItemEntry{{ID: 1055, Count: 1}, {ID: 2003, Count: 1}}
+	}
+}
+
+func buildGroupBlocksFromSimple(simple *rawItemsSimpleV1) []ItemBlock {
+	var blocks []ItemBlock
 
 	for _, g := range simple.ItemGroups {
 		entries := make([]ItemEntry, 0, len(g.Items))
@@ -532,7 +754,7 @@ func buildBlocksFromSimple(simple *rawItemsSimpleV1) []ItemBlock {
 			if id <= 0 {
 				continue
 			}
-			qty := it.Quantity
+			qty := int(it.Quantity)
 			if qty <= 0 {
 				qty = 1
 			}
@@ -584,6 +806,256 @@ func buildBlocksFromAdvanced(adv *rawItemsAdvancedV1) []ItemBlock {
 		}
 	}
 	return blocks
+}
+
+func parseFlightTextRefs(payload string) map[string]string {
+	refs := make(map[string]string)
+	pos := 0
+	for pos < len(payload) {
+		loc := flightTextRe.FindStringSubmatchIndex(payload[pos:])
+		if loc == nil {
+			break
+		}
+		matchStart := pos + loc[0]
+		matchEnd := pos + loc[1]
+
+		// Ensure the header starts at the beginning of the stream, after a newline,
+		// or right after the end of a previous T-chunk (pos == matchStart).
+		if matchStart > pos && payload[matchStart-1] != '\n' {
+			pos = matchEnd
+			continue
+		}
+
+		idHex := payload[pos+loc[2] : pos+loc[3]]
+		lenHex := payload[pos+loc[4] : pos+loc[5]]
+		byteLen, err := strconv.ParseInt(lenHex, 16, 32)
+		if err != nil || byteLen <= 0 || matchEnd+int(byteLen) > len(payload) {
+			pos = matchEnd
+			continue
+		}
+
+		refs["$"+idHex] = payload[matchEnd : matchEnd+int(byteLen)]
+		pos = matchEnd + int(byteLen)
+	}
+	return refs
+}
+
+func cleanSkillCappedText(raw string, refs map[string]string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "$") {
+		if resolved, ok := refs[s]; ok {
+			s = resolved
+		} else {
+			return ""
+		}
+	}
+
+	s = scComboRe.ReplaceAllStringFunc(s, func(match string) string {
+		sub := scComboRe.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return ""
+		}
+		var steps []string
+		if json.Unmarshal([]byte(sub[1]), &steps) == nil && len(steps) > 0 {
+			for i := range steps {
+				steps[i] = strings.ToUpper(strings.TrimSpace(steps[i]))
+			}
+			return "[[" + strings.Join(steps, " → ") + "]]"
+		}
+		return ""
+	})
+	s = scAbilityRe.ReplaceAllStringFunc(s, func(match string) string {
+		sub := scAbilityRe.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return ""
+		}
+		return "[[" + strings.ToUpper(strings.TrimSpace(sub[1])) + "]]"
+	})
+	s = scItemInlineRe.ReplaceAllString(s, "{{item:$1}}")
+	s = scRuneInlineRe.ReplaceAllString(s, "{{rune:$1}}")
+	s = scChampRe.ReplaceAllString(s, "**$1**")
+	s = scSpanHighRe.ReplaceAllString(s, "==$1==")
+	s = scSpanColorRe.ReplaceAllString(s, "==$1==")
+
+	s = brTagRe.ReplaceAllString(s, "\n")
+	s = closeBlockRe.ReplaceAllString(s, "\n\n")
+	s = liOpenRe.ReplaceAllString(s, "\n• ")
+	s = anyTagRe.ReplaceAllString(s, "")
+	s = html.UnescapeString(s)
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	s = strings.Join(lines, "\n")
+	s = multiNewlineRe.ReplaceAllString(s, "\n\n")
+	return strings.TrimSpace(s)
+}
+
+func extractRuneNotes(r *rawRunesV3, refs map[string]string) []RuneNote {
+	if r == nil || r.RuneInsights == nil || len(r.RuneInsights.Insights) == 0 {
+		return []RuneNote{}
+	}
+	var out []RuneNote
+	seen := make(map[string]bool)
+	appendInsight := func(id string) {
+		if seen[id] {
+			return
+		}
+		ins, ok := r.RuneInsights.Insights[id]
+		if !ok {
+			return
+		}
+		seen[id] = true
+		text := cleanSkillCappedText(ins.Insight, refs)
+		title := cleanSkillCappedText(ins.InsightTitle, refs)
+		if text == "" && title == "" {
+			return
+		}
+		out = append(out, RuneNote{
+			Title:   title,
+			Tree:    ins.Tree,
+			RuneID:  int(ins.RuneID),
+			RuneID2: int(ins.RuneID2),
+			Text:    text,
+		})
+	}
+	for _, ord := range r.RuneInsights.InsightsOrder {
+		appendInsight(ord.ID)
+	}
+	for id := range r.RuneInsights.Insights {
+		appendInsight(id)
+	}
+	return out
+}
+
+func extractSkillGuide(skills []rawSkillSet, refs map[string]string) *SkillGuide {
+	if len(skills) == 0 {
+		return nil
+	}
+	s := skills[0]
+	sg := &SkillGuide{
+		Name:     strings.TrimSpace(s.Name),
+		Priority: make([]string, 0, len(s.Priority)),
+		Order:    make([]string, 0, len(s.Order)),
+		Insights: make([]SkillInsight, 0, len(s.Insights)),
+	}
+	for _, p := range s.Priority {
+		if clean := strings.ToUpper(strings.TrimSpace(p)); clean != "" {
+			sg.Priority = append(sg.Priority, clean)
+		}
+	}
+	for _, o := range s.Order {
+		if clean := strings.ToUpper(strings.TrimSpace(o)); clean != "" {
+			sg.Order = append(sg.Order, clean)
+		}
+	}
+	for _, ins := range s.Insights {
+		text := cleanSkillCappedText(ins.Reason, refs)
+		title := cleanSkillCappedText(ins.Title, refs)
+		if text == "" && title == "" {
+			continue
+		}
+		sg.Insights = append(sg.Insights, SkillInsight{
+			Level: int(ins.Level),
+			Spell: strings.ToUpper(strings.TrimSpace(ins.Spell)),
+			Title: title,
+			Text:  text,
+		})
+	}
+	if len(sg.Priority) == 0 && len(sg.Order) == 0 && len(sg.Insights) == 0 {
+		return nil
+	}
+	return sg
+}
+
+func extractItemNotes(simple *rawItemsSimpleV1, starterItems []ItemEntry, refs map[string]string) []ItemNote {
+	if simple == nil {
+		return []ItemNote{}
+	}
+	var out []ItemNote
+	if startText := cleanSkillCappedText(simple.StartingItems.SectionExplainer, refs); startText != "" {
+		ids := make([]int, 0, len(starterItems))
+		for _, e := range starterItems {
+			ids = append(ids, e.ID)
+		}
+		out = append(out, ItemNote{
+			Section: "Starting Items",
+			Title:   "Starting Items",
+			ItemIDs: ids,
+			Text:    startText,
+		})
+	}
+	for _, g := range simple.ItemGroups {
+		text := cleanSkillCappedText(g.Insight, refs)
+		title := cleanSkillCappedText(g.InsightHeader, refs)
+		if text == "" {
+			continue
+		}
+		ids := make([]int, 0, len(g.Items))
+		for _, it := range g.Items {
+			if id := normalizeStoreItemID(parseFlexibleInt(it.ItemID)); id > 0 {
+				ids = append(ids, id)
+			}
+		}
+		section := strings.TrimSpace(g.Title)
+		if title == "" {
+			title = section
+		}
+		out = append(out, ItemNote{
+			Section: section,
+			Title:   title,
+			ItemIDs: ids,
+			Text:    text,
+		})
+	}
+	return out
+}
+
+func extractAdvancedNotes(adv *rawItemsAdvancedV1, refs map[string]string) []ItemNote {
+	if adv == nil || len(adv.Layouts) == 0 {
+		return []ItemNote{}
+	}
+	var out []ItemNote
+	for _, layout := range adv.Layouts {
+		if layout.Content == nil {
+			continue
+		}
+		text := cleanSkillCappedText(layout.Content.Content, refs)
+		if text == "" {
+			continue
+		}
+		title := cleanSkillCappedText(layout.Content.ContentTitle, refs)
+		section := strings.TrimSpace(layout.Title)
+		if section == "" {
+			section = strings.TrimSpace(layout.ElementsTag)
+		}
+		if title == "" {
+			title = section
+		}
+		seen := map[int]bool{}
+		var ids []int
+		for _, el := range layout.Elements {
+			if el.Type != "item" {
+				continue
+			}
+			if id := normalizeStoreItemID(parseFlexibleInt(el.ItemID)); id > 0 && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		out = append(out, ItemNote{
+			Section: section,
+			Title:   title,
+			ItemIDs: ids,
+			Text:    text,
+		})
+	}
+	return out
 }
 
 func extractNextFPayload(htmlStr string) string {

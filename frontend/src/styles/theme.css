@@ -1682,6 +1682,23 @@ button:disabled {
   pointer-events: none;
 }
 
+.item-count-badge {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(7, 10, 15, 0.9);
+  border: 1px solid var(--brass-border);
+  color: var(--brass-light);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  pointer-events: none;
+  z-index: 3;
+}
+
 .block-item-remove-btn {
   position: absolute;
   top: -6px;
@@ -1819,6 +1836,22 @@ button:disabled {
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(0, 0, 0, 0.6);
   pointer-events: none;
   backdrop-filter: blur(8px);
+}
+
+.rb-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rb-tooltip-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  border: 1px solid var(--brass-border);
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #070a0f;
 }
 
 .rb-tooltip-title {
@@ -2479,6 +2512,13 @@ button:disabled {
   gap: 6px;
 }
 
+.sc-item-wrap {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
 .sc-item-icon {
   width: 34px;
   height: 34px;
@@ -2518,4 +2558,373 @@ button:disabled {
   gap: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--brass-hairline);
+}
+
+/* --- Skill-Capped Notes Tab (Second-Monitor Guide View) --- */
+.sc-notes-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding-bottom: 18px;
+}
+
+.sc-notes-toolbar {
+  padding: 10px 14px;
+}
+
+.sc-notes-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sc-notes-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sc-notes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sc-notes-section-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--brass-hairline);
+}
+
+.sc-notes-section-header h3 {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--parchment);
+  text-transform: uppercase;
+}
+
+.sc-priority-chain {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-priority-sep {
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.sc-skill-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  background: rgba(200, 170, 110, 0.16);
+  border: 1px solid var(--brass-border);
+  color: var(--parchment);
+}
+
+.sc-skill-key.small {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  font-size: 10.5px;
+}
+
+.sc-skill-key.key-q {
+  background: rgba(73, 184, 198, 0.16);
+  border-color: rgba(73, 184, 198, 0.45);
+  color: #9beaf4;
+}
+
+.sc-skill-key.key-w {
+  background: rgba(62, 196, 135, 0.16);
+  border-color: rgba(62, 196, 135, 0.45);
+  color: #9bf0c7;
+}
+
+.sc-skill-key.key-e {
+  background: rgba(226, 164, 76, 0.16);
+  border-color: rgba(226, 164, 76, 0.45);
+  color: #f9d498;
+}
+
+.sc-skill-key.key-r {
+  background: rgba(224, 82, 82, 0.18);
+  border-color: rgba(224, 82, 82, 0.5);
+  color: #ffb8b8;
+}
+
+.sc-skill-order-strip {
+  display: grid;
+  grid-template-columns: repeat(18, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: rgba(13, 18, 28, 0.85);
+  border: 1px solid var(--brass-hairline);
+}
+
+.sc-skill-level-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.sc-skill-lvl {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.sc-notes-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sc-notes-cards-grid.single-col {
+  grid-template-columns: 1fr;
+}
+
+.sc-note-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, rgba(18, 25, 38, 0.9) 0%, rgba(11, 15, 23, 0.95) 100%);
+  border: 1px solid var(--brass-hairline);
+}
+
+.sc-note-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sc-note-card-head h4 {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--parchment);
+  line-height: 1.3;
+}
+
+.sc-note-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--brass);
+  margin-bottom: 2px;
+}
+
+.sc-level-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(200, 170, 110, 0.14);
+  border: 1px solid var(--brass-border);
+  color: var(--brass-light);
+  white-space: nowrap;
+}
+
+.sc-note-icons-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sc-note-item-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  border: 1px solid var(--brass-border);
+  object-fit: cover;
+  display: block;
+}
+
+.sc-note-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.6px;
+  line-height: 1.7;
+  color: #cdd6e3;
+  user-select: text;
+}
+
+.sc-note-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sc-inline-strong {
+  color: var(--parchment);
+  font-weight: 600;
+}
+
+.sc-highlight {
+  color: #e8c26a;
+  font-weight: 600;
+}
+
+.sc-inline-entity {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -5px;
+  margin: 0 3px;
+  border-radius: 4px;
+  border: 1px solid var(--brass-border);
+  background: #0a0e16;
+  cursor: help;
+  transition: transform 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.sc-inline-entity:hover {
+  border-color: var(--brass-light);
+  box-shadow: 0 0 10px rgba(226, 201, 148, 0.45);
+  transform: scale(1.1);
+}
+
+.sc-inline-entity.rune {
+  border-radius: 50%;
+}
+
+.sc-inline-item-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+  object-fit: cover;
+  display: block;
+}
+
+.sc-inline-rune-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: contain;
+  padding: 1px;
+  display: block;
+}
+
+.sc-key-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  margin: 0 2px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: var(--parchment);
+  vertical-align: 1px;
+}
+
+/* --- Compact In-Game Notes Overlay --- */
+.overlay-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: rgba(9, 13, 21, 0.98);
+  border: 1px solid var(--brass);
+  box-shadow: inset 0 0 0 1px rgba(200, 170, 110, 0.14);
+}
+
+.overlay-header {
+  height: 40px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 8px 0 12px;
+  background: linear-gradient(180deg, #121926 0%, #0b0f17 100%);
+  border-bottom: 1px solid var(--brass-border);
+  --wails-draggable: drag;
+  -webkit-app-region: drag;
+}
+
+.overlay-champ {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.overlay-champ-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid var(--brass);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.overlay-champ-name {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--parchment);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.overlay-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.overlay-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 16px;
+}
+
+.sc-notes-shell.compact {
+  max-width: none;
+  gap: 10px;
+}
+
+.sc-notes-shell.compact .sc-notes-cards-grid {
+  grid-template-columns: 1fr;
+}
+
+.sc-notes-shell.compact .sc-skill-order-strip {
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 5px;
 }

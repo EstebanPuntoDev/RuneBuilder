@@ -102,4 +102,83 @@ func TestParseRealScratchFixtureIfPresent(t *testing.T) {
 			t.Fatalf("expected all 9 perks populated in real fixture, got %v at idx %d", res.SelectedPerkIDs, i)
 		}
 	}
+	if len(res.RuneNotes) < 4 {
+		t.Fatalf("expected >=4 rune notes for Ryze, got %d", len(res.RuneNotes))
+	}
+	if res.SkillGuide == nil || len(res.SkillGuide.Priority) != 3 || len(res.SkillGuide.Insights) < 3 {
+		t.Fatalf("expected skill guide with priority and insights for Ryze, got %+v", res.SkillGuide)
+	}
+	if len(res.ItemNotes) < 4 {
+		t.Fatalf("expected >=4 item notes for Ryze, got %d", len(res.ItemNotes))
+	}
+	if len(res.AdvancedNotes) < 3 {
+		t.Fatalf("expected >=3 advanced notes for Ryze, got %d", len(res.AdvancedNotes))
+	}
+	for _, n := range res.RuneNotes {
+		if n.Text == "" || n.Text[0] == '$' {
+			t.Fatalf("unresolved rune note %q: %q", n.Title, n.Text)
+		}
+	}
+	for _, n := range res.AdvancedNotes {
+		if n.Text == "" || n.Text[0] == '$' {
+			t.Fatalf("unresolved advanced note %q: %q", n.Title, n.Text)
+		}
+	}
+}
+
+func TestStarterItemsFallbackToAggData(t *testing.T) {
+	html := `<html><head><title>Ahri Mid Build Guide - Patch 26.23</title></head><body>
+<script>self.__next_f.push([1,"{\"championSlugToId\":{\"ahri\":\"Ahri\"},\"aggData\":{\"startingItemsTop\":[{\"itemIds\":[\"1056\",\"2003\",\"2003\"]}]},\"buildData\":{\"runesv3\":{\"primary\":{\"tree\":\"Domination\",\"activeRuneIds\":[8112,8126,8138,8106]},\"secondary\":{\"tree\":\"Sorcery\",\"activeRuneIds\":[8226,8210]},\"stats\":[\"5008\",\"5008\",\"5011\"],\"summonerSpells\":[\"SummonerFlash\",\"SummonerDot\"]},\"itemsSimpleV1\":{\"startingItems\":{\"items\":[]},\"itemGroups\":[{\"title\":\"Core Build\",\"items\":[{\"itemId\":\"2503\"}]}]}}}"])</script>
+</body></html>`
+
+	res, err := ParseGuideHTML(html, "https://www.skill-capped.com/lol/guides/builds/ahri/mid", sampleTrees())
+	if err != nil {
+		t.Fatalf("ParseGuideHTML failed: %v", err)
+	}
+	if len(res.ItemBlocks) < 2 {
+		t.Fatalf("expected Starting Items + Core Build, got %+v", res.ItemBlocks)
+	}
+	start := res.ItemBlocks[0]
+	if start.Title != "Starting Items" {
+		t.Fatalf("expected first block to be Starting Items, got %q", start.Title)
+	}
+	if len(start.Items) != 2 || start.Items[0].ID != 1056 || start.Items[0].Count != 1 || start.Items[1].ID != 2003 || start.Items[1].Count != 2 {
+		t.Fatalf("expected Doran's Ring (1056 x1) + Health Potion (2003 x2), got %+v", start.Items)
+	}
+}
+
+func TestParseRealAhriScratchFixtureIfPresent(t *testing.T) {
+	path := `C:\Users\esteb\.gemini\antigravity\brain\533316fd-af74-4629-bfb5-80573a1e8fa4\scratch\sc_ahri.html`
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Skip("ahri scratch fixture not present")
+	}
+
+	res, err := ParseGuideHTML(string(raw), "https://www.skill-capped.com/lol/guides/builds/ahri/mid", sampleTrees())
+	if err != nil {
+		t.Fatalf("ParseGuideHTML on Ahri HTML failed: %v", err)
+	}
+	if len(res.ItemBlocks) == 0 || res.ItemBlocks[0].Title != "Starting Items" {
+		t.Fatalf("expected Starting Items block first for Ahri, got %+v", res.ItemBlocks)
+	}
+	if len(res.ItemBlocks[0].Items) < 2 || res.ItemBlocks[0].Items[0].ID != 1056 {
+		t.Fatalf("expected Doran's Ring starter for Ahri from aggData fallback, got %+v", res.ItemBlocks[0].Items)
+	}
+}
+
+func TestParseStringRuneIDAndAggSummonerSpells(t *testing.T) {
+	html := `<html><head><title>Qiyana Mid Build Guide - Patch 26.23</title></head><body>
+<script>self.__next_f.push([1,"{\"championSlugToId\":{\"qiyana\":\"Qiyana\"},\"aggData\":{\"summonerSpells\":[\"Flash\",\"Ignite\"],\"startingItemsTop\":[{\"itemIds\":[\"1036\",\"2031\"]}]},\"buildData\":{\"runesv3\":{\"primary\":{\"tree\":\"Domination\",\"activeRuneIds\":[\"8112\",8143,8106,8140]},\"secondary\":{\"tree\":\"Inspiration\",\"activeRuneIds\":[8313,8321]},\"runeInsights\":{\"insightsOrder\":[{\"id\":\"triple-tonic\"}],\"insights\":{\"triple-tonic\":{\"runeId\":\"8313\",\"runeId2\":\"triple-tonic\",\"tree\":\"Inspiration\",\"insightTitle\":\"Extra Spike\",\"insight\":\"Great burst at level 6.\"}}},\"stats\":[\"5008\",\"5008\",\"5011\"]},\"itemsSimpleV1\":{\"itemGroups\":[{\"title\":\"Core Build\",\"items\":[{\"itemId\":\"6699\",\"quantity\":\"1\"}]}]}}}"])</script>
+</body></html>`
+
+	res, err := ParseGuideHTML(html, "https://www.skill-capped.com/lol/guides/builds/qiyana/mid", sampleTrees())
+	if err != nil {
+		t.Fatalf("ParseGuideHTML failed on string runeId: %v", err)
+	}
+	if res.Spell1Key != "SummonerFlash" || res.Spell2Key != "SummonerDot" {
+		t.Fatalf("expected aggData fallback spells Flash/Ignite, got %s / %s", res.Spell1Key, res.Spell2Key)
+	}
+	if len(res.RuneNotes) != 1 || res.RuneNotes[0].RuneID != 8313 || res.RuneNotes[0].RuneID2 != 0 {
+		t.Fatalf("unexpected rune notes: %+v", res.RuneNotes)
+	}
 }

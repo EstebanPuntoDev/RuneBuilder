@@ -40,6 +40,8 @@ interface WailsAppAPI {
   WindowClose(): Promise<void>;
   HideToTray(): Promise<void>;
   QuitApp(): Promise<void>;
+  ToggleNotesOverlay(): Promise<boolean>;
+  CloseNotesOverlay(): Promise<void>;
 }
 
 declare global {
@@ -92,6 +94,8 @@ export const bridge = {
   windowClose: () => window.go?.main?.App?.WindowClose(),
   hideToTray: () => window.go?.main?.App?.HideToTray(),
   quitApp: () => window.go?.main?.App?.QuitApp(),
+  toggleNotesOverlay: () => window.go?.main?.App?.ToggleNotesOverlay(),
+  closeNotesOverlay: () => window.go?.main?.App?.CloseNotesOverlay(),
   onEvent: (eventName: string, callback: (...data: any[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {
       return window.runtime.EventsOn(eventName, callback);

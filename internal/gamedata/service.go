@@ -244,12 +244,37 @@ func (s *Service) fetchChampions(version, lang string) ([]Champion, error) {
 }
 
 func (s *Service) fetchRuneTrees(version, lang string) ([]RuneTree, error) {
-	url := fmt.Sprintf("%s/cdn/%s/data/%s/runesReforged.json", ddragonBase, version, lang)
-	body, err := s.httpGet(url)
-	if err != nil {
-		return nil, err
+	primaryURL := fmt.Sprintf("%s/cdn/%s/data/%s/runesReforged.json", ddragonBase, version, lang)
+	altLang := "en_US"
+	if lang == "en_US" {
+		altLang = "es_ES"
 	}
-	var raw []struct {
+	altURL := fmt.Sprintf("%s/cdn/%s/data/%s/runesReforged.json", ddragonBase, version, altLang)
+
+	var (
+		wg          sync.WaitGroup
+		body        []byte
+		altBody     []byte
+		primaryErr  error
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		body, primaryErr = s.httpGet(primaryURL)
+	}()
+	go func() {
+		defer wg.Done()
+		if b, err := s.httpGet(altURL); err == nil {
+			altBody = b
+		}
+	}()
+	wg.Wait()
+
+	if primaryErr != nil {
+		return nil, primaryErr
+	}
+
+	type rawTreePayload []struct {
 		ID    int    `json:"id"`
 		Key   string `json:"key"`
 		Name  string `json:"name"`
@@ -265,8 +290,24 @@ func (s *Service) fetchRuneTrees(version, lang string) ([]RuneTree, error) {
 			} `json:"runes"`
 		} `json:"slots"`
 	}
+
+	var raw rawTreePayload
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, err
+	}
+
+	altNameByID := make(map[int]string)
+	if len(altBody) > 0 {
+		var altRaw rawTreePayload
+		if json.Unmarshal(altBody, &altRaw) == nil {
+			for _, t := range altRaw {
+				for _, sl := range t.Slots {
+					for _, r := range sl.Runes {
+						altNameByID[r.ID] = r.Name
+					}
+				}
+			}
+		}
 	}
 
 	out := make([]RuneTree, 0, len(raw))
@@ -279,10 +320,15 @@ func (s *Service) fetchRuneTrees(version, lang string) ([]RuneTree, error) {
 		for _, sl := range t.Slots {
 			runes := make([]Rune, 0, len(sl.Runes))
 			for _, r := range sl.Runes {
+				altName := altNameByID[r.ID]
+				if strings.EqualFold(altName, r.Name) {
+					altName = ""
+				}
 				runes = append(runes, Rune{
 					ID:        r.ID,
 					Key:       r.Key,
 					Name:      r.Name,
+					AltName:   altName,
 					IconURL:   fmt.Sprintf("%s/cdn/img/%s", ddragonBase, r.Icon),
 					ShortDesc: r.ShortDesc,
 					LongDesc:  r.LongDesc,
@@ -548,56 +594,100 @@ func (s *Service) fetchSummonerSpells(version, lang string) ([]SummonerSpell, er
 }
 
 func (s *Service) fetchItems(version, lang string) ([]Item, error) {
-	url := fmt.Sprintf("%s/cdn/%s/data/%s/item.json", ddragonBase, version, lang)
-	body, err := s.httpGet(url)
-	if err != nil {
-		return nil, err
+	primaryURL := fmt.Sprintf("%s/cdn/%s/data/%s/item.json", ddragonBase, version, lang)
+	altLang := "en_US"
+	if lang == "en_US" {
+		altLang = "es_ES"
 	}
+	altURL := fmt.Sprintf("%s/cdn/%s/data/%s/item.json", ddragonBase, version, altLang)
 
+	var (
+		wg          sync.WaitGroup
+		primaryBody []byte
+		altBody     []byte
+		primaryErr  error
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		primaryBody, primaryErr = s.httpGet(primaryURL)
+	}()
+	go func() {
+		defer wg.Done()
+		// Best-effort fetch of the alternate language so item search works in both ES and EN.
+		if body, err := s.httpGet(altURL); err == nil {
+			altBody = body
+		}
+	}()
+	wg.Wait()
+
+	if primaryErr != nil {
+		return nil, primaryErr
+	}
+	return parseItemsFromPayloads(version, primaryBody, altBody)
+}
+
+type rawItemEntry struct {
+	Name             string             `json:"name"`
+	Plaintext        string             `json:"plaintext"`
+	Description      string             `json:"description"`
+	RequiredAlly     string             `json:"requiredAlly"`
+	RequiredChampion string             `json:"requiredChampion"`
+	InStore          *bool              `json:"inStore"`
+	HideFromAll      bool               `json:"hideFromAll"`
+	SpecialRecipe    int                `json:"specialRecipe"`
+	From             []string           `json:"from"`
+	Into             []string           `json:"into"`
+	Depth            int                `json:"depth"`
+	Tags             []string           `json:"tags"`
+	Maps             map[string]bool    `json:"maps"`
+	Stats            map[string]float64 `json:"stats"`
+	Gold             struct {
+		Base        int  `json:"base"`
+		Total       int  `json:"total"`
+		Sell        int  `json:"sell"`
+		Purchasable bool `json:"purchasable"`
+	} `json:"gold"`
+	Image struct {
+		Full string `json:"full"`
+	} `json:"image"`
+}
+
+func parseItemsFromPayloads(version string, primaryBody, altBody []byte) ([]Item, error) {
 	var payload struct {
-		Data map[string]struct {
-			Name             string             `json:"name"`
-			Plaintext        string             `json:"plaintext"`
-			Description      string             `json:"description"`
-			RequiredAlly     string             `json:"requiredAlly"`
-			RequiredChampion string             `json:"requiredChampion"`
-			InStore          *bool              `json:"inStore"`
-			HideFromAll      bool               `json:"hideFromAll"`
-			SpecialRecipe    int                `json:"specialRecipe"`
-			From             []string           `json:"from"`
-			Into             []string           `json:"into"`
-			Depth            int                `json:"depth"`
-			Tags             []string           `json:"tags"`
-			Maps             map[string]bool    `json:"maps"`
-			Stats            map[string]float64 `json:"stats"`
-			Gold             struct {
-				Base        int  `json:"base"`
-				Total       int  `json:"total"`
-				Sell        int  `json:"sell"`
-				Purchasable bool `json:"purchasable"`
-			} `json:"gold"`
-			Image struct {
-				Full string `json:"full"`
-			} `json:"image"`
-		} `json:"data"`
+		Data map[string]rawItemEntry `json:"data"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := json.Unmarshal(primaryBody, &payload); err != nil {
 		return nil, err
 	}
 
-	// Collect names of transformed items (e.g. Seraph's Embrace -> Archangel's Staff,
-	// Muramana -> Manamune, Fimbulwinter -> Winter's Approach, Diadem of Songs -> Whispering Circlet)
-	// so users searching by the transformed name immediately find the purchasable store item.
-	transformedAliases := make(map[int][]string)
-	for idStr, raw := range payload.Data {
-		id, err := strconv.Atoi(idStr)
-		if err != nil || id >= 10000 || raw.SpecialRecipe <= 0 || raw.Name == "" {
-			continue
+	var altData map[string]rawItemEntry
+	if len(altBody) > 0 {
+		var altPayload struct {
+			Data map[string]rawItemEntry `json:"data"`
 		}
-		if raw.Maps["11"] || raw.Maps["12"] {
-			transformedAliases[raw.SpecialRecipe] = append(transformedAliases[raw.SpecialRecipe], raw.Name)
+		if json.Unmarshal(altBody, &altPayload) == nil {
+			altData = altPayload.Data
 		}
 	}
+
+	// Collect names of transformed items (e.g. Seraph's Embrace / Abrazo del Serafín -> Archangel's Staff,
+	// Muramana -> Manamune, Fimbulwinter -> Winter's Approach, Diadem of Songs -> Whispering Circlet)
+	// across BOTH languages so searching in ES or EN always finds the purchasable store item.
+	transformedAliases := make(map[int][]string)
+	collectTransformed := func(src map[string]rawItemEntry) {
+		for idStr, raw := range src {
+			id, err := strconv.Atoi(idStr)
+			if err != nil || id >= 10000 || raw.SpecialRecipe <= 0 || raw.Name == "" {
+				continue
+			}
+			if raw.Maps["11"] || raw.Maps["12"] {
+				transformedAliases[raw.SpecialRecipe] = append(transformedAliases[raw.SpecialRecipe], raw.Name)
+			}
+		}
+	}
+	collectTransformed(payload.Data)
+	collectTransformed(altData)
 
 	out := make([]Item, 0, 280)
 	for idStr, raw := range payload.Data {
@@ -624,22 +714,42 @@ func (s *Service) fetchItems(version, lang string) ([]Item, error) {
 		fromIDs := parseStringIntSlice(raw.From)
 		intoIDs := parseStringIntSlice(raw.Into)
 
+		var altNames []string
+		seenAlt := map[string]bool{strings.ToLower(strings.TrimSpace(raw.Name)): true}
+		addAlt := func(candidate string) {
+			c := strings.TrimSpace(candidate)
+			if c == "" {
+				return
+			}
+			low := strings.ToLower(c)
+			if seenAlt[low] {
+				return
+			}
+			seenAlt[low] = true
+			altNames = append(altNames, c)
+		}
+
+		if altRaw, ok := altData[idStr]; ok {
+			addAlt(altRaw.Name)
+		}
+		for _, alias := range transformedAliases[id] {
+			addAlt(alias)
+		}
+
 		plaintext := raw.Plaintext
-		if aliases := transformedAliases[id]; len(aliases) > 0 {
-			for _, alias := range aliases {
-				if !strings.Contains(strings.ToLower(plaintext), strings.ToLower(alias)) &&
-					!strings.Contains(strings.ToLower(raw.Name), strings.ToLower(alias)) {
-					if plaintext != "" {
-						plaintext += " · "
-					}
-					plaintext += alias
+		for _, alias := range altNames {
+			if !strings.Contains(strings.ToLower(plaintext), strings.ToLower(alias)) {
+				if plaintext != "" {
+					plaintext += " · "
 				}
+				plaintext += alias
 			}
 		}
 
 		out = append(out, Item{
 			ID:          id,
 			Name:        raw.Name,
+			AltNames:    altNames,
 			Plaintext:   plaintext,
 			Description: raw.Description,
 			TotalGold:   raw.Gold.Total,
@@ -698,7 +808,7 @@ func (s *Service) httpGet(url string) ([]byte, error) {
 }
 
 func (s *Service) cachePath(version, lang string) string {
-	return filepath.Join(s.cacheDir, fmt.Sprintf("bundle_v2_%s_%s.json", version, lang))
+	return filepath.Join(s.cacheDir, fmt.Sprintf("bundle_v4_%s_%s.json", version, lang))
 }
 
 func (s *Service) loadCache(version, lang string) (*GameDataBundle, error) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
+  Eye,
   FlaskConical,
   Minus,
   Plus,
@@ -299,6 +300,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className={`switch ${settings.minimizeToTrayOnClose ? 'on' : ''}`}
                 onClick={() => patch({ minimizeToTrayOnClose: !settings.minimizeToTrayOnClose })}
               />
+            </div>
+          </section>
+
+          {/* In-Game Quick Notes Overlay */}
+          <section className="settings-section">
+            <div className="settings-section-title">{t('secOverlay')}</div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-label">{t('overlayEnabledLabel')}</div>
+                <div className="setting-desc">{t('overlayEnabledDesc')}</div>
+              </div>
+              <button
+                className={`switch ${settings.overlayEnabled ? 'on' : ''}`}
+                onClick={() => patch({ overlayEnabled: !settings.overlayEnabled })}
+              />
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-label">{t('overlayHotkeyLabel')}</div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div className="segmented">
+                  {(['Ctrl+X', 'Alt+X', 'Ctrl+Shift+X', 'F9'] as const).map((hk) => (
+                    <button
+                      key={hk}
+                      className={(settings.overlayHotkey || 'Ctrl+X') === hk ? 'active' : ''}
+                      onClick={() => patch({ overlayHotkey: hk })}
+                    >
+                      {hk}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  className="btn btn-secondary"
+                  style={{ height: 30, padding: '0 10px' }}
+                  onClick={() => {
+                    onClose();
+                    void bridge.toggleNotesOverlay();
+                  }}
+                >
+                  <Eye size={13} />
+                  {t('overlayTestBtn')}
+                </button>
+              </div>
             </div>
           </section>
 

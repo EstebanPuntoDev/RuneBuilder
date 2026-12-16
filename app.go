@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"RuneBuilder/internal/gamedata"
+	"RuneBuilder/internal/hotkey"
 	"RuneBuilder/internal/lcu"
 	"RuneBuilder/internal/singleinstance"
 	"RuneBuilder/internal/skillcapped"
@@ -33,12 +35,25 @@ type App struct {
 	store         *storage.Store
 	watcher       *lcu.Watcher
 	trayMgr       *tray.Manager
+	hotkeyMgr     *hotkey.Manager
 	instanceGuard *singleinstance.Guard
 	skillCapped   *skillcapped.Service
 
-	mu       sync.Mutex
-	quitting bool
-	simState *lcu.ChampSelectState
+	mu                    sync.Mutex
+	quitting              bool
+	simState              *lcu.ChampSelectState
+	inGame                bool
+	gameWindowRunning     bool
+	windowHidden          bool
+	overlayOpen           bool
+	overlayParked         bool
+	overlayPrevW          int
+	overlayPrevH          int
+	overlayPrevX          int
+	overlayPrevY          int
+	overlayPrevHidden     bool
+	overlayPrevMaximised  bool
+	overlayPrevForeground uintptr
 }
 
 func NewApp() *App {
@@ -78,9 +93,218 @@ func (a *App) showAndFocusWindow() {
 	if a.ctx == nil {
 		return
 	}
+	a.mu.Lock()
+	inOverlayState := a.overlayOpen || a.overlayParked
+	a.windowHidden = false
+	a.mu.Unlock()
+	if inOverlayState {
+		a.exitOverlayToNormal(true)
+		return
+	}
 	wailsRuntime.WindowShow(a.ctx)
 	wailsRuntime.WindowUnminimise(a.ctx)
 	singleinstance.BringWindowToFront("RuneBuilder")
+}
+
+func (a *App) syncOverlayHotkey() {
+	if a.hotkeyMgr == nil {
+		return
+	}
+	settings := a.store.GetSettings()
+	a.mu.Lock()
+	inMatch := a.inGame || a.gameWindowRunning || a.overlayOpen || a.overlayParked
+	a.mu.Unlock()
+	// Keep Ctrl+X scoped to active games/overlay so normal Cut (Ctrl+X) keeps working outside LoL.
+	// Non-conflicting hotkeys (Alt+X, Ctrl+Shift+X, F9) stay active globally while enabled.
+	active := settings.OverlayEnabled && (inMatch || settings.OverlayHotkey != "Ctrl+X")
+	a.hotkeyMgr.Update(active, settings.OverlayHotkey)
+}
+
+// ToggleNotesOverlay toggles the compact always-on-top centered notes overlay.
+func (a *App) ToggleNotesOverlay() bool {
+	if a.ctx == nil {
+		return false
+	}
+	a.mu.Lock()
+	open := a.overlayOpen
+	a.mu.Unlock()
+
+	if open {
+		a.CloseNotesOverlay()
+		return false
+	}
+	a.openNotesOverlay()
+	return true
+}
+
+func (a *App) openNotesOverlay() {
+	if a.ctx == nil {
+		return
+	}
+
+	a.mu.Lock()
+	if a.overlayOpen {
+		a.mu.Unlock()
+		return
+	}
+	wasParked := a.overlayParked
+	if wasParked {
+		// Fast path: overlay window is already sized, centered, and mounted with user's exact
+		// filter & scroll state — just bring it back instantaneously with zero flicker.
+		a.overlayOpen = true
+		a.overlayParked = false
+		a.windowHidden = false
+		a.mu.Unlock()
+
+		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, true)
+		wailsRuntime.WindowShow(a.ctx)
+		wailsRuntime.WindowUnminimise(a.ctx)
+		hotkey.ForceTopMost("RuneBuilder")
+		a.syncOverlayHotkey()
+		return
+	}
+	a.mu.Unlock()
+
+	// Cold open: snapshot current normal window geometry before switching to compact overlay.
+	prevFg := hotkey.GetForegroundWindow()
+	w, h := wailsRuntime.WindowGetSize(a.ctx)
+	x, y := wailsRuntime.WindowGetPosition(a.ctx)
+	isMax := wailsRuntime.WindowIsMaximised(a.ctx)
+	isMin := wailsRuntime.WindowIsMinimised(a.ctx)
+
+	a.mu.Lock()
+	if a.overlayOpen {
+		a.mu.Unlock()
+		return
+	}
+	a.overlayOpen = true
+	a.overlayParked = false
+	a.overlayPrevW = w
+	a.overlayPrevH = h
+	a.overlayPrevX = x
+	a.overlayPrevY = y
+	a.overlayPrevMaximised = isMax
+	a.overlayPrevHidden = a.windowHidden || isMin
+	a.overlayPrevForeground = prevFg
+	a.windowHidden = false
+	a.mu.Unlock()
+
+	// Switch React to overlay layout and resize BEFORE showing so the full UI never flashes.
+	wailsRuntime.EventsEmit(a.ctx, "app:overlay", true)
+	if isMax {
+		wailsRuntime.WindowUnmaximise(a.ctx)
+	}
+	wailsRuntime.WindowSetMinSize(a.ctx, 640, 420)
+	wailsRuntime.WindowSetSize(a.ctx, 820, 560)
+	wailsRuntime.WindowCenter(a.ctx)
+	time.Sleep(30 * time.Millisecond)
+
+	wailsRuntime.WindowSetAlwaysOnTop(a.ctx, true)
+	wailsRuntime.WindowShow(a.ctx)
+	wailsRuntime.WindowUnminimise(a.ctx)
+	hotkey.ForceTopMost("RuneBuilder")
+	a.syncOverlayHotkey()
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		a.mu.Lock()
+		stillOpen := a.overlayOpen
+		a.mu.Unlock()
+		if stillOpen {
+			hotkey.ForceTopMost("RuneBuilder")
+		}
+	}()
+}
+
+// CloseNotesOverlay hides the overlay (parking its exact layout & state during a match)
+// or restores the normal window when outside a match.
+func (a *App) CloseNotesOverlay() {
+	if a.ctx == nil {
+		return
+	}
+	a.mu.Lock()
+	if !a.overlayOpen {
+		a.mu.Unlock()
+		return
+	}
+	inMatch := a.inGame || a.gameWindowRunning
+	if inMatch {
+		// Park hidden in overlay mode: zero layout switch, zero resize flash, preserves scroll/filter.
+		a.overlayOpen = false
+		a.overlayParked = true
+		a.windowHidden = true
+		a.mu.Unlock()
+
+		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, false)
+		wailsRuntime.WindowHide(a.ctx)
+		a.syncOverlayHotkey()
+		hotkey.FocusLeagueGame()
+		return
+	}
+	a.mu.Unlock()
+
+	a.exitOverlayToNormal(false)
+}
+
+func (a *App) exitOverlayToNormal(forceShow bool) {
+	if a.ctx == nil {
+		return
+	}
+	a.mu.Lock()
+	if !a.overlayOpen && !a.overlayParked {
+		a.mu.Unlock()
+		return
+	}
+	a.overlayOpen = false
+	a.overlayParked = false
+	prevW := a.overlayPrevW
+	prevH := a.overlayPrevH
+	prevX := a.overlayPrevX
+	prevY := a.overlayPrevY
+	prevMax := a.overlayPrevMaximised
+	prevHidden := a.overlayPrevHidden
+	prevFg := a.overlayPrevForeground
+	a.mu.Unlock()
+
+	wailsRuntime.WindowSetAlwaysOnTop(a.ctx, false)
+	wailsRuntime.WindowSetMinSize(a.ctx, 1080, 700)
+	wailsRuntime.EventsEmit(a.ctx, "app:overlay", false)
+
+	restoreW, restoreH := prevW, prevH
+	if restoreW < 1080 || restoreH < 700 {
+		restoreW, restoreH = 1340, 840
+	}
+
+	if !forceShow && prevHidden {
+		a.mu.Lock()
+		a.windowHidden = true
+		a.mu.Unlock()
+		wailsRuntime.WindowHide(a.ctx)
+		wailsRuntime.WindowSetSize(a.ctx, restoreW, restoreH)
+		if prevX != 0 || prevY != 0 {
+			wailsRuntime.WindowSetPosition(a.ctx, prevX, prevY)
+		}
+	} else {
+		a.mu.Lock()
+		a.windowHidden = false
+		a.mu.Unlock()
+		wailsRuntime.WindowSetSize(a.ctx, restoreW, restoreH)
+		if prevX != 0 || prevY != 0 {
+			wailsRuntime.WindowSetPosition(a.ctx, prevX, prevY)
+		}
+		if prevMax {
+			wailsRuntime.WindowMaximise(a.ctx)
+		}
+		if forceShow {
+			wailsRuntime.WindowShow(a.ctx)
+			wailsRuntime.WindowUnminimise(a.ctx)
+			singleinstance.BringWindowToFront("RuneBuilder")
+		}
+	}
+
+	a.syncOverlayHotkey()
+	if !forceShow && prevFg != 0 {
+		hotkey.RestoreForegroundWindow(prevFg)
+	}
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -110,6 +334,40 @@ func (a *App) startup(ctx context.Context) {
 		)
 	}
 
+	a.hotkeyMgr = hotkey.Start(func() {
+		a.ToggleNotesOverlay()
+	})
+	a.mu.Lock()
+	a.gameWindowRunning = hotkey.IsLeagueGameRunning()
+	a.mu.Unlock()
+	a.syncOverlayHotkey()
+
+	// Fallback detector for the League game window itself (covers Practice Tool & "Close client during game")
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watchCtx.Done():
+				return
+			case <-ticker.C:
+				running := hotkey.IsLeagueGameRunning()
+				a.mu.Lock()
+				changed := running != a.gameWindowRunning
+				if changed {
+					a.gameWindowRunning = running
+				}
+				shouldExitOverlay := changed && !running && !a.inGame && (a.overlayOpen || a.overlayParked)
+				a.mu.Unlock()
+				if shouldExitOverlay {
+					a.exitOverlayToNormal(false)
+				} else if changed {
+					a.syncOverlayHotkey()
+				}
+			}
+		}
+	}()
+
 	// Start event-driven LCU watcher
 	a.watcher = lcu.NewWatcher(lcu.WatcherCallbacks{
 		OnStatusChanged: func(snap lcu.StatusSnapshot) {
@@ -131,9 +389,22 @@ func (a *App) startup(ctx context.Context) {
 			if a.ctx == nil {
 				return
 			}
+			a.mu.Lock()
+			a.inGame = inGame
+			shouldExitOverlay := !inGame && !a.gameWindowRunning && (a.overlayOpen || a.overlayParked)
+			a.mu.Unlock()
+
+			if shouldExitOverlay {
+				a.exitOverlayToNormal(false)
+			}
+			a.syncOverlayHotkey()
+
 			settings := a.store.GetSettings()
 			wailsRuntime.EventsEmit(a.ctx, "app:dormant", inGame && settings.DormantModeInGame)
 			if inGame && settings.HideToTrayInGame {
+				a.mu.Lock()
+				a.windowHidden = true
+				a.mu.Unlock()
 				wailsRuntime.WindowHide(a.ctx)
 			}
 		},
@@ -149,6 +420,9 @@ func (a *App) beforeClose(ctx context.Context) bool {
 		return false
 	}
 	if a.store.GetSettings().MinimizeToTrayOnClose {
+		a.mu.Lock()
+		a.windowHidden = true
+		a.mu.Unlock()
 		wailsRuntime.WindowHide(ctx)
 		return true
 	}
@@ -158,6 +432,9 @@ func (a *App) beforeClose(ctx context.Context) bool {
 func (a *App) shutdown(ctx context.Context) {
 	if a.cancel != nil {
 		a.cancel()
+	}
+	if a.hotkeyMgr != nil {
+		a.hotkeyMgr.Stop()
 	}
 	if a.trayMgr != nil {
 		a.trayMgr.Stop()
@@ -212,7 +489,17 @@ func (a *App) WindowClose() {
 	if a.ctx == nil {
 		return
 	}
+	a.mu.Lock()
+	isOverlay := a.overlayOpen
+	a.mu.Unlock()
+	if isOverlay {
+		a.CloseNotesOverlay()
+		return
+	}
 	if a.store.GetSettings().MinimizeToTrayOnClose {
+		a.mu.Lock()
+		a.windowHidden = true
+		a.mu.Unlock()
 		wailsRuntime.WindowHide(a.ctx)
 		return
 	}
@@ -221,6 +508,9 @@ func (a *App) WindowClose() {
 
 func (a *App) HideToTray() {
 	if a.ctx != nil {
+		a.mu.Lock()
+		a.windowHidden = true
+		a.mu.Unlock()
 		wailsRuntime.WindowHide(a.ctx)
 	}
 }
@@ -229,6 +519,9 @@ func (a *App) QuitApp() {
 	a.mu.Lock()
 	a.quitting = true
 	a.mu.Unlock()
+	if a.hotkeyMgr != nil {
+		a.hotkeyMgr.Stop()
+	}
 	if a.trayMgr != nil {
 		a.trayMgr.Stop()
 	}
@@ -278,6 +571,7 @@ func (a *App) SaveSettings(settings storage.Settings) (storage.Settings, error) 
 	if a.trayMgr != nil {
 		a.trayMgr.SetLanguage(saved.Language)
 	}
+	a.syncOverlayHotkey()
 	return saved, nil
 }
 

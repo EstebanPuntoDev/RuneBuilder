@@ -12,6 +12,7 @@ export interface Rune {
   id: number;
   key: string;
   name: string;
+  altName?: string;
   iconUrl: string;
   shortDesc: string;
   longDesc: string;
@@ -57,6 +58,7 @@ export interface SummonerSpell {
 export interface Item {
   id: number;
   name: string;
+  altNames?: string[];
   plaintext: string;
   description: string;
   totalGold: number;
@@ -142,6 +144,8 @@ export interface Settings {
   minimizeToTrayOnClose: boolean;
   hideToTrayInGame: boolean;
   dormantModeInGame: boolean;
+  overlayEnabled: boolean;
+  overlayHotkey: 'Ctrl+X' | 'Alt+X' | 'Ctrl+Shift+X' | 'F9';
   favoriteChampionIds: number[];
 }
 
@@ -212,6 +216,35 @@ export interface SkillCappedItemBlock {
   items: ItemEntry[];
 }
 
+export interface SkillCappedRuneNote {
+  title: string;
+  tree: string;
+  runeId: number;
+  runeId2?: number;
+  text: string;
+}
+
+export interface SkillCappedSkillInsight {
+  level: number;
+  spell: string;
+  title: string;
+  text: string;
+}
+
+export interface SkillCappedSkillGuide {
+  name: string;
+  priority: string[];
+  order: string[];
+  insights: SkillCappedSkillInsight[];
+}
+
+export interface SkillCappedItemNote {
+  section: string;
+  title: string;
+  itemIds: number[];
+  text: string;
+}
+
 export interface SkillCappedGuide {
   url: string;
   championKey: string;
@@ -229,4 +262,8 @@ export interface SkillCappedGuide {
   spell1Key: string;
   spell2Key: string;
   itemBlocks: SkillCappedItemBlock[];
+  runeNotes: SkillCappedRuneNote[];
+  skillGuide?: SkillCappedSkillGuide | null;
+  itemNotes: SkillCappedItemNote[];
+  advancedNotes: SkillCappedItemNote[];
 }

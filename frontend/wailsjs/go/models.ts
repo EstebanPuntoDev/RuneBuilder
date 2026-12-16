@@ -27,6 +27,7 @@ export namespace gamedata {
 	export class Item {
 	    id: number;
 	    name: string;
+	    altNames?: string[];
 	    plaintext: string;
 	    description: string;
 	    totalGold: number;
@@ -49,6 +50,7 @@ export namespace gamedata {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.name = source["name"];
+	        this.altNames = source["altNames"];
 	        this.plaintext = source["plaintext"];
 	        this.description = source["description"];
 	        this.totalGold = source["totalGold"];
@@ -146,6 +148,7 @@ export namespace gamedata {
 	    id: number;
 	    key: string;
 	    name: string;
+	    altName?: string;
 	    iconUrl: string;
 	    shortDesc: string;
 	    longDesc: string;
@@ -159,6 +162,7 @@ export namespace gamedata {
 	        this.id = source["id"];
 	        this.key = source["key"];
 	        this.name = source["name"];
+	        this.altName = source["altName"];
 	        this.iconUrl = source["iconUrl"];
 	        this.shortDesc = source["shortDesc"];
 	        this.longDesc = source["longDesc"];
@@ -453,6 +457,98 @@ export namespace skillcapped {
 	        this.href = source["href"];
 	    }
 	}
+	export class ItemNote {
+	    section: string;
+	    title: string;
+	    itemIds: number[];
+	    text: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ItemNote(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.section = source["section"];
+	        this.title = source["title"];
+	        this.itemIds = source["itemIds"];
+	        this.text = source["text"];
+	    }
+	}
+	export class SkillInsight {
+	    level: number;
+	    spell: string;
+	    title: string;
+	    text: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SkillInsight(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.level = source["level"];
+	        this.spell = source["spell"];
+	        this.title = source["title"];
+	        this.text = source["text"];
+	    }
+	}
+	export class SkillGuide {
+	    name: string;
+	    priority: string[];
+	    order: string[];
+	    insights: SkillInsight[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SkillGuide(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.priority = source["priority"];
+	        this.order = source["order"];
+	        this.insights = this.convertValues(source["insights"], SkillInsight);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class RuneNote {
+	    title: string;
+	    tree: string;
+	    runeId: number;
+	    runeId2?: number;
+	    text: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RuneNote(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.title = source["title"];
+	        this.tree = source["tree"];
+	        this.runeId = source["runeId"];
+	        this.runeId2 = source["runeId2"];
+	        this.text = source["text"];
+	    }
+	}
 	export class ItemEntry {
 	    id: number;
 	    count: number;
@@ -516,6 +612,10 @@ export namespace skillcapped {
 	    spell1Key: string;
 	    spell2Key: string;
 	    itemBlocks: ItemBlock[];
+	    runeNotes: RuneNote[];
+	    skillGuide?: SkillGuide;
+	    itemNotes: ItemNote[];
+	    advancedNotes: ItemNote[];
 	
 	    static createFrom(source: any = {}) {
 	        return new GuideResult(source);
@@ -539,6 +639,10 @@ export namespace skillcapped {
 	        this.spell1Key = source["spell1Key"];
 	        this.spell2Key = source["spell2Key"];
 	        this.itemBlocks = this.convertValues(source["itemBlocks"], ItemBlock);
+	        this.runeNotes = this.convertValues(source["runeNotes"], RuneNote);
+	        this.skillGuide = this.convertValues(source["skillGuide"], SkillGuide);
+	        this.itemNotes = this.convertValues(source["itemNotes"], ItemNote);
+	        this.advancedNotes = this.convertValues(source["advancedNotes"], ItemNote);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -559,6 +663,10 @@ export namespace skillcapped {
 		    return a;
 		}
 	}
+	
+	
+	
+	
 	
 
 }

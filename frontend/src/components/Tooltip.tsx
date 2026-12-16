@@ -3,6 +3,7 @@ import React, { createContext, useCallback, useContext, useState } from 'react';
 export interface TooltipPayload {
   title: string;
   subtitle?: string;
+  iconUrl?: string;
   html?: string;
   text?: string;
 }
@@ -111,8 +112,15 @@ export const TooltipProvider: React.FC<{ children: React.ReactNode }> = ({ child
       {children}
       {payload && (
         <div className="rb-tooltip" style={{ left: pos.x, top: pos.y }}>
-          <div className="rb-tooltip-title">{payload.title}</div>
-          {payload.subtitle && <div className="rb-tooltip-sub">{payload.subtitle}</div>}
+          <div className="rb-tooltip-head">
+            {payload.iconUrl && (
+              <img src={payload.iconUrl} alt="" className="rb-tooltip-icon" />
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div className="rb-tooltip-title">{payload.title}</div>
+              {payload.subtitle && <div className="rb-tooltip-sub">{payload.subtitle}</div>}
+            </div>
+          </div>
           {payload.html ? (
             <div
               className="rb-tooltip-body"

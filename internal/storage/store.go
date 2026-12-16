@@ -83,6 +83,8 @@ type Settings struct {
 	MinimizeToTrayOnClose bool   `json:"minimizeToTrayOnClose"`
 	HideToTrayInGame      bool   `json:"hideToTrayInGame"`
 	DormantModeInGame     bool   `json:"dormantModeInGame"`
+	OverlayEnabled        bool   `json:"overlayEnabled"`
+	OverlayHotkey         string `json:"overlayHotkey"` // "Ctrl+X" | "Alt+X" | "Ctrl+Shift+X" | "F9"
 	FavoriteChampionIDs   []int  `json:"favoriteChampionIds"`
 }
 
@@ -112,7 +114,18 @@ func DefaultSettings() Settings {
 		MinimizeToTrayOnClose: true,
 		HideToTrayInGame:      true,
 		DormantModeInGame:     true,
+		OverlayEnabled:        true,
+		OverlayHotkey:         "Ctrl+X",
 		FavoriteChampionIDs:   []int{},
+	}
+}
+
+func normalizeOverlayHotkey(v string) string {
+	switch v {
+	case "Ctrl+X", "Alt+X", "Ctrl+Shift+X", "F9":
+		return v
+	default:
+		return "Ctrl+X"
 	}
 }
 
@@ -160,6 +173,12 @@ func (s *Store) load() error {
 	if lib.Settings.ManagedRunePagePrefix == "" {
 		lib.Settings.ManagedRunePagePrefix = "RuneBuilder"
 	}
+	if lib.Settings.OverlayHotkey == "" {
+		lib.Settings.OverlayEnabled = true
+		lib.Settings.OverlayHotkey = "Ctrl+X"
+	} else {
+		lib.Settings.OverlayHotkey = normalizeOverlayHotkey(lib.Settings.OverlayHotkey)
+	}
 	if lib.Settings.FavoriteChampionIDs == nil {
 		lib.Settings.FavoriteChampionIDs = []int{}
 	}
@@ -205,6 +224,7 @@ func (s *Store) SaveSettings(settings Settings) (Settings, error) {
 	if settings.ManagedRunePagePrefix == "" {
 		settings.ManagedRunePagePrefix = "RuneBuilder"
 	}
+	settings.OverlayHotkey = normalizeOverlayHotkey(settings.OverlayHotkey)
 	if settings.FavoriteChampionIDs == nil {
 		settings.FavoriteChampionIDs = []int{}
 	}

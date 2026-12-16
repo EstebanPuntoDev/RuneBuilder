@@ -14,6 +14,7 @@ type Rune struct {
 	ID        int    `json:"id"`
 	Key       string `json:"key"`
 	Name      string `json:"name"`
+	AltName   string `json:"altName,omitempty"`
 	IconURL   string `json:"iconUrl"`
 	ShortDesc string `json:"shortDesc"`
 	LongDesc  string `json:"longDesc"`
@@ -59,6 +60,7 @@ type SummonerSpell struct {
 type Item struct {
 	ID          int                `json:"id"`
 	Name        string             `json:"name"`
+	AltNames    []string           `json:"altNames,omitempty"`
 	Plaintext   string             `json:"plaintext"`
 	Description string             `json:"description"`
 	TotalGold   int                `json:"totalGold"`

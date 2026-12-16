@@ -326,19 +326,29 @@ export const ItemSetEditor: React.FC<ItemSetEditorProps> = ({
       if (!q) return true;
       return (
         normalizeSearchText(it.name).includes(q) ||
+        (it.altNames ?? []).some((alt) => normalizeSearchText(alt).includes(q)) ||
         normalizeSearchText(it.plaintext).includes(q) ||
         normalizeSearchText(it.description).includes(q)
       );
     });
     if (!q) return filtered;
 
-    const scoreItem = (it: Item): number => {
-      const name = normalizeSearchText(it.name);
+    const scoreName = (rawName: string): number => {
+      const name = normalizeSearchText(rawName);
       if (name === q) return 0;
       if (name.startsWith(q)) return 1;
       if (name.includes(` ${q}`)) return 2;
       if (name.includes(q)) return 3;
       return 4;
+    };
+
+    const scoreItem = (it: Item): number => {
+      let best = scoreName(it.name);
+      for (const alt of it.altNames ?? []) {
+        const s = scoreName(alt);
+        if (s < best) best = s;
+      }
+      return best;
     };
 
     return filtered
@@ -647,6 +657,9 @@ export const ItemSetEditor: React.FC<ItemSetEditorProps> = ({
                             onMouseLeave={tooltip.hide}
                           >
                             <img src={it.iconUrl} alt={it.name} draggable={false} />
+                            {entry.count > 1 && (
+                              <span className="item-count-badge">×{entry.count}</span>
+                            )}
                             <button
                               type="button"
                               className="block-item-remove-btn"

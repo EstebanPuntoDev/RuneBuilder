@@ -61,6 +61,7 @@ export function translateBlockTitle(raw: string, translateToEs: boolean): string
     'fourth item options': '4.º Objeto',
     'fifth item options': '5.º Objeto',
     'sixth item options': '6.º Objeto',
+    'sixth and seventh items': '6.º y 7.º Objeto',
     'situational': 'Situacionales',
     'situational items': 'Situacionales',
     'early items': 'Objetos Tempranos',
@@ -544,11 +545,9 @@ export const SkillCappedModal: React.FC<SkillCappedModalProps> = ({
                             const it = itemById.get(entry.id);
                             if (!it) return null;
                             return (
-                              <img
+                              <div
                                 key={`${entry.id}-${iIdx}`}
-                                src={it.iconUrl}
-                                alt={it.name}
-                                className="sc-item-icon"
+                                className="sc-item-wrap"
                                 onMouseEnter={(e) =>
                                   tooltip.show(
                                     {
@@ -561,7 +560,12 @@ export const SkillCappedModal: React.FC<SkillCappedModalProps> = ({
                                 }
                                 onMouseMove={tooltip.move}
                                 onMouseLeave={tooltip.hide}
-                              />
+                              >
+                                <img src={it.iconUrl} alt={it.name} className="sc-item-icon" />
+                                {entry.count > 1 && (
+                                  <span className="item-count-badge">×{entry.count}</span>
+                                )}
+                              </div>
                             );
                           })}
                         </div>
