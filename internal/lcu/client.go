@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -270,15 +271,88 @@ func (c *Client) getOwnedRunePageCount() int {
 	return inv.OwnedPageCount
 }
 
+var (
+	scRunePrefixRe  = regexp.MustCompile(`(?i)^sc\b[^·•|:\-–—]*[·•|:\-–—]\s*`)
+	buildSuffixRe   = regexp.MustCompile(`(?i)\s+build$`)
+	multiSpaceRe    = regexp.MustCompile(`\s+`)
+)
+
+// FormatLCURunePageName builds the rune page title shown inside the LoL client
+// using the format "<Champion> - <Label>" while fitting within Riot's 25-character limit.
+func FormatLCURunePageName(championName, pageName, lang string) string {
+	const maxRunes = 25
+	champ := strings.TrimSpace(championName)
+	label := strings.TrimSpace(pageName)
+
+	// Strip Skill-Capped boilerplate like "SC Mid · " and trailing " Build"
+	if cleaned := strings.TrimSpace(scRunePrefixRe.ReplaceAllString(label, "")); cleaned != "" {
+		label = cleaned
+	}
+	if cleaned := strings.TrimSpace(buildSuffixRe.ReplaceAllString(label, "")); cleaned != "" {
+		label = cleaned
+	}
+
+	if champ != "" {
+		// Strip leading "<Champion>" (e.g. "Ahri - Escalado", "Ahri #1", "Ahri vs Zed")
+		leadRe := regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(champ) + `(?:$|[\s\-·•|:/–—]+)`)
+		if leadRe.MatchString(label) {
+			label = strings.TrimSpace(leadRe.ReplaceAllString(label, ""))
+		} else {
+			// Strip trailing redundant "<Champion>" (e.g. "Oneshot Syndra" -> "Oneshot"),
+			// but preserve mirror-match labels like "vs Ahri".
+			trailRe := regexp.MustCompile(`(?i)[\s\-·•|:/–—]+` + regexp.QuoteMeta(champ) + `$`)
+			if loc := trailRe.FindStringIndex(label); loc != nil {
+				before := strings.TrimSpace(label[:loc[0]])
+				if before != "" && !strings.HasSuffix(strings.ToLower(before), "vs") {
+					label = before
+				}
+			}
+		}
+
+		label = strings.Trim(label, " -·•|:/–—")
+		label = multiSpaceRe.ReplaceAllString(label, " ")
+	}
+
+	// Localize common generic Skill-Capped build names when UI is in Spanish
+	if lang != "en_US" {
+		switch strings.ToLower(label) {
+		case "recommended":
+			label = "Recomendada"
+		case "standard":
+			label = "Estándar"
+		case "scaling":
+			label = "Escalado"
+		}
+	}
+
+	var title string
+	switch {
+	case champ != "" && label != "":
+		title = champ + " - " + label
+	case champ != "":
+		title = champ
+	case label != "":
+		title = label
+	default:
+		title = "RuneBuilder"
+	}
+
+	runes := []rune(title)
+	if len(runes) > maxRunes {
+		title = strings.TrimRight(string(runes[:maxRunes]), " -·•|:/–—")
+	}
+	return title
+}
+
 // ImportRunePage writes the given rune page into the LoL client using a dedicated
 // managed editable slot (or the user-chosen editable slot) without ever touching Riot presets.
-func (c *Client) ImportRunePage(page storage.RunePage, preferredSlotID int, prefix string) (*LCURunePage, error) {
-	if prefix == "" {
-		prefix = "RuneBuilder"
+func (c *Client) ImportRunePage(page storage.RunePage, championName string, preferredSlotID int, lastManagedPageID int, legacyPrefix string, lang string) (*LCURunePage, bool, error) {
+	if legacyPrefix == "" {
+		legacyPrefix = "RuneBuilder"
 	}
 	pages, err := c.GetRunePages()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	ownedCount := c.getOwnedRunePageCount()
 
@@ -290,20 +364,32 @@ func (c *Client) ImportRunePage(page storage.RunePage, preferredSlotID int, pref
 	}
 
 	var targetToDelete *LCURunePage
+	replacedPreferredSlot := false
 
 	// 1. Explicit preferred slot ID configured in Settings
 	if preferredSlotID > 0 {
 		for i := range editablePages {
 			if editablePages[i].ID == preferredSlotID {
 				targetToDelete = &editablePages[i]
+				replacedPreferredSlot = true
 				break
 			}
 		}
 	}
 
-	// 2. Existing RuneBuilder managed page
+	// 2. Previously created RuneBuilder managed page (tracked by LCU page ID)
+	if targetToDelete == nil && lastManagedPageID > 0 {
+		for i := range editablePages {
+			if editablePages[i].ID == lastManagedPageID {
+				targetToDelete = &editablePages[i]
+				break
+			}
+		}
+	}
+
+	// 3. Legacy RuneBuilder managed page using the old "<prefix>:" naming scheme
 	if targetToDelete == nil {
-		tagPrefix := prefix + ":"
+		tagPrefix := legacyPrefix + ":"
 		for i := range editablePages {
 			if strings.HasPrefix(editablePages[i].Name, tagPrefix) {
 				targetToDelete = &editablePages[i]
@@ -312,7 +398,7 @@ func (c *Client) ImportRunePage(page storage.RunePage, preferredSlotID int, pref
 		}
 	}
 
-	// 3. If no dedicated page yet and user is already at their owned cap, recycle an editable page
+	// 4. If no dedicated page yet and user is already at their owned cap, recycle an editable page
 	if targetToDelete == nil && len(editablePages) >= ownedCount && len(editablePages) > 0 {
 		// Prefer currently selected editable page, otherwise last editable page
 		for i := range editablePages {
@@ -328,7 +414,7 @@ func (c *Client) ImportRunePage(page storage.RunePage, preferredSlotID int, pref
 
 	if targetToDelete != nil {
 		if err := c.doJSON(http.MethodDelete, fmt.Sprintf("/lol-perks/v1/pages/%d", targetToDelete.ID), nil, nil); err != nil {
-			return nil, fmt.Errorf("no se pudo reemplazar la página editable (%s): %w", targetToDelete.Name, err)
+			return nil, false, fmt.Errorf("no se pudo reemplazar la página editable (%s): %w", targetToDelete.Name, err)
 		}
 	}
 
@@ -340,11 +426,7 @@ func (c *Client) ImportRunePage(page storage.RunePage, preferredSlotID int, pref
 		}
 	}
 
-	title := fmt.Sprintf("%s: %s", prefix, strings.TrimSpace(page.Name))
-	if len([]rune(title)) > 25 {
-		runes := []rune(title)
-		title = string(runes[:25])
-	}
+	title := FormatLCURunePageName(championName, page.Name, lang)
 
 	payload := map[string]any{
 		"name":            title,
@@ -356,13 +438,13 @@ func (c *Client) ImportRunePage(page storage.RunePage, preferredSlotID int, pref
 
 	var created LCURunePage
 	if err := c.doJSON(http.MethodPost, "/lol-perks/v1/pages", payload, &created); err != nil {
-		return nil, fmt.Errorf("no se pudo crear la página en LoL: %w", err)
+		return nil, false, fmt.Errorf("no se pudo crear la página en LoL: %w", err)
 	}
 
 	// Explicitly activate it to guarantee immediate selection in Champ Select
 	_ = c.doJSON(http.MethodPut, "/lol-perks/v1/currentpage", created.ID, nil)
 
-	return &created, nil
+	return &created, replacedPreferredSlot, nil
 }
 
 // SetSummonerSpells sets D and F summoner spells during Champ Select, respecting FlashKey preference.

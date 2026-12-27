@@ -187,6 +187,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="setting-row">
               <div>
+                <div className="setting-label">{t('showOnChampSelectLabel')}</div>
+                <div className="setting-desc">{t('showOnChampSelectDesc')}</div>
+              </div>
+              <button
+                className={`switch ${settings.showOnChampSelect ? 'on' : ''}`}
+                onClick={() => patch({ showOnChampSelect: !settings.showOnChampSelect })}
+              />
+            </div>
+
+            <div className="setting-row">
+              <div>
                 <div className="setting-label">{t('autoImportLabel')}</div>
                 <div className="setting-desc">{t('autoImportDesc')}</div>
               </div>
@@ -225,19 +236,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="setting-row">
               <div>
-                <div className="setting-label">{t('lcuPrefixLabel')}</div>
-              </div>
-              <input
-                className="select-field"
-                style={{ width: 170 }}
-                value={settings.managedRunePagePrefix}
-                onChange={(e) => patch({ managedRunePagePrefix: e.target.value })}
-              />
-            </div>
-
-            <div className="setting-row">
-              <div>
                 <div className="setting-label">{t('lcuSlotLabel')}</div>
+                <div className="setting-desc">{t('lcuSlotDesc')}</div>
               </div>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <select

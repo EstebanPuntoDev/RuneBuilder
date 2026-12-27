@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -82,6 +83,7 @@ type Settings struct {
 	ManagedRunePagePrefix string `json:"managedRunePagePrefix"` // Default "RuneBuilder"
 	MinimizeToTrayOnClose bool   `json:"minimizeToTrayOnClose"`
 	HideToTrayInGame      bool   `json:"hideToTrayInGame"`
+	ShowOnChampSelect     bool   `json:"showOnChampSelect"`
 	DormantModeInGame     bool   `json:"dormantModeInGame"`
 	OverlayEnabled        bool   `json:"overlayEnabled"`
 	OverlayHotkey         string `json:"overlayHotkey"` // "Ctrl+X" | "Alt+X" | "Ctrl+Shift+X" | "F9"
@@ -89,10 +91,11 @@ type Settings struct {
 }
 
 type Library struct {
-	SchemaVersion int        `json:"schemaVersion"`
-	RunePages     []RunePage `json:"runePages"`
-	ItemSets      []ItemSet  `json:"itemSets"`
-	Settings      Settings   `json:"settings"`
+	SchemaVersion         int        `json:"schemaVersion"`
+	RunePages             []RunePage `json:"runePages"`
+	ItemSets              []ItemSet  `json:"itemSets"`
+	Settings              Settings   `json:"settings"`
+	LastManagedRunePageID int        `json:"lastManagedRunePageId,omitempty"`
 }
 
 type Store struct {
@@ -113,6 +116,7 @@ func DefaultSettings() Settings {
 		ManagedRunePagePrefix: "RuneBuilder",
 		MinimizeToTrayOnClose: true,
 		HideToTrayInGame:      true,
+		ShowOnChampSelect:     true,
 		DormantModeInGame:     true,
 		OverlayEnabled:        true,
 		OverlayHotkey:         "Ctrl+X",
@@ -179,6 +183,9 @@ func (s *Store) load() error {
 	} else {
 		lib.Settings.OverlayHotkey = normalizeOverlayHotkey(lib.Settings.OverlayHotkey)
 	}
+	if !bytes.Contains(data, []byte(`"showOnChampSelect"`)) {
+		lib.Settings.ShowOnChampSelect = true
+	}
 	if lib.Settings.FavoriteChampionIDs == nil {
 		lib.Settings.FavoriteChampionIDs = []int{}
 	}
@@ -209,6 +216,22 @@ func (s *Store) GetSettings() Settings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.lib.Settings
+}
+
+func (s *Store) GetLastManagedRunePageID() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lib.LastManagedRunePageID
+}
+
+func (s *Store) SetLastManagedRunePageID(id int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lib.LastManagedRunePageID == id {
+		return nil
+	}
+	s.lib.LastManagedRunePageID = id
+	return s.saveLocked()
 }
 
 func (s *Store) SaveSettings(settings Settings) (Settings, error) {
@@ -433,6 +456,49 @@ func (s *Store) SaveItemSet(set ItemSet) (ItemSet, error) {
 		return ItemSet{}, err
 	}
 	return set, nil
+}
+
+func (s *Store) ReorderItemSets(championID int, orderedIDs []string) ([]ItemSet, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	champSetsByID := make(map[string]ItemSet)
+	champSlots := make([]int, 0)
+	for i, is := range s.lib.ItemSets {
+		if is.ChampionID == championID {
+			champSetsByID[is.ID] = is
+			champSlots = append(champSlots, i)
+		}
+	}
+	if len(champSlots) <= 1 {
+		return s.lib.ItemSets, nil
+	}
+
+	reordered := make([]ItemSet, 0, len(champSlots))
+	placed := make(map[string]bool, len(champSlots))
+	for _, id := range orderedIDs {
+		if is, ok := champSetsByID[id]; ok && !placed[id] {
+			reordered = append(reordered, is)
+			placed[id] = true
+		}
+	}
+	// Keep any remaining item sets of this champion in their existing relative order.
+	for _, slot := range champSlots {
+		is := s.lib.ItemSets[slot]
+		if !placed[is.ID] {
+			reordered = append(reordered, is)
+			placed[is.ID] = true
+		}
+	}
+
+	for idx, slot := range champSlots {
+		s.lib.ItemSets[slot] = reordered[idx]
+	}
+
+	if err := s.saveLocked(); err != nil {
+		return nil, err
+	}
+	return s.lib.ItemSets, nil
 }
 
 func (s *Store) DeleteItemSet(id string) error {

@@ -26,6 +26,7 @@ interface WailsAppAPI {
   ReorderRunePages(championID: number, orderedIDs: string[]): Promise<RunePage[]>;
   SaveItemSet(set: ItemSet): Promise<ItemSet>;
   DeleteItemSet(id: string): Promise<void>;
+  ReorderItemSets(championID: number, orderedIDs: string[]): Promise<ItemSet[]>;
   ExportLibraryJSON(): Promise<string>;
   ImportLibraryJSON(rawJSON: string, replace: boolean): Promise<Library>;
   GetLCUStatus(): Promise<LCUStatus>;
@@ -79,6 +80,8 @@ export const bridge = {
     getApp().ReorderRunePages(championID, orderedIDs),
   saveItemSet: (set: ItemSet) => getApp().SaveItemSet(set),
   deleteItemSet: (id: string) => getApp().DeleteItemSet(id),
+  reorderItemSets: (championID: number, orderedIDs: string[]) =>
+    getApp().ReorderItemSets(championID, orderedIDs),
   exportLibraryJSON: () => getApp().ExportLibraryJSON(),
   importLibraryJSON: (rawJSON: string, replace = false) => getApp().ImportLibraryJSON(rawJSON, replace),
   getLCUStatus: () => getApp().GetLCUStatus(),

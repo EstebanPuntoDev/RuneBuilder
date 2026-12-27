@@ -143,6 +143,7 @@ export interface Settings {
   managedRunePagePrefix: string;
   minimizeToTrayOnClose: boolean;
   hideToTrayInGame: boolean;
+  showOnChampSelect: boolean;
   dormantModeInGame: boolean;
   overlayEnabled: boolean;
   overlayHotkey: 'Ctrl+X' | 'Alt+X' | 'Ctrl+Shift+X' | 'F9';

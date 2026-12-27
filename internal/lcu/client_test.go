@@ -49,3 +49,89 @@ func TestParseChampSelectSession(t *testing.T) {
 		t.Fatalf("unexpected ARAM state: %+v", st3)
 	}
 }
+
+func TestFormatLCURunePageName(t *testing.T) {
+	cases := []struct {
+		name     string
+		champ    string
+		pageName string
+		lang     string
+		want     string
+	}{
+		{
+			name:     "Skill-Capped recommended in Spanish",
+			champ:    "Ryze",
+			pageName: "SC Mid · Recommended Build",
+			lang:     "es_ES",
+			want:     "Ryze - Recomendada",
+		},
+		{
+			name:     "Skill-Capped scaling in Spanish",
+			champ:    "Ryze",
+			pageName: "SC Mid · Scaling Build",
+			lang:     "es_ES",
+			want:     "Ryze - Escalado",
+		},
+		{
+			name:     "Skill-Capped recommended in English",
+			champ:    "Qiyana",
+			pageName: "SC Mid · Recommended Build",
+			lang:     "en_US",
+			want:     "Qiyana - Recommended",
+		},
+		{
+			name:     "Skill-Capped variant containing champion name",
+			champ:    "Syndra",
+			pageName: "SC Mid · Oneshot Syndra Build",
+			lang:     "es_ES",
+			want:     "Syndra - Oneshot",
+		},
+		{
+			name:     "Custom user label without champion",
+			champ:    "Ahri",
+			pageName: "Escalado",
+			lang:     "es_ES",
+			want:     "Ahri - Escalado",
+		},
+		{
+			name:     "Custom label already prefixed with champion",
+			champ:    "Ahri",
+			pageName: "Ahri - vs AP",
+			lang:     "es_ES",
+			want:     "Ahri - vs AP",
+		},
+		{
+			name:     "Default new page name",
+			champ:    "Ahri",
+			pageName: "Ahri #1",
+			lang:     "es_ES",
+			want:     "Ahri - #1",
+		},
+		{
+			name:     "Long champion name truncated cleanly to 25 runes",
+			champ:    "Aurelion Sol",
+			pageName: "SC Mid · Recommended Build",
+			lang:     "es_ES",
+			want:     "Aurelion Sol - Recomendad",
+		},
+		{
+			name:     "General page without champion",
+			champ:    "",
+			pageName: "Mago Escalado",
+			lang:     "es_ES",
+			want:     "Mago Escalado",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FormatLCURunePageName(tc.champ, tc.pageName, tc.lang)
+			if got != tc.want {
+				t.Fatalf("FormatLCURunePageName(%q, %q, %q) = %q, want %q", tc.champ, tc.pageName, tc.lang, got, tc.want)
+			}
+			if len([]rune(got)) > 25 {
+				t.Fatalf("expected <= 25 runes, got %d (%q)", len([]rune(got)), got)
+			}
+		})
+	}
+}

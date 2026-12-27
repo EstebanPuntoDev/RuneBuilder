@@ -168,6 +168,11 @@ export function App() {
     id: string;
     position: 'before' | 'after';
   } | null>(null);
+  const [draggedItemSetId, setDraggedItemSetId] = useState<string | null>(null);
+  const [itemSetDropTarget, setItemSetDropTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -656,6 +661,55 @@ export function App() {
     try {
       const updatedPages = await bridge.reorderRunePages(champId, nextIds);
       setLibrary((prev) => (prev ? { ...prev, runePages: updatedPages } : prev));
+    } catch (err: any) {
+      pushToast(err?.message || String(err), 'error');
+      await reloadLibrary();
+    }
+  };
+
+  const handleReorderItemSets = async (
+    fromId: string,
+    targetId: string,
+    position: 'before' | 'after',
+  ) => {
+    const ids = champItemSets.map((s) => s.id);
+    const fromIdx = ids.indexOf(fromId);
+    const targetIdx = ids.indexOf(targetId);
+    if (fromIdx === -1 || targetIdx === -1) return;
+
+    const insertAt = position === 'before' ? targetIdx : targetIdx + 1;
+    if (insertAt === fromIdx || insertAt === fromIdx + 1) return;
+
+    const nextIds = [...ids];
+    const [moved] = nextIds.splice(fromIdx, 1);
+    const adjusted = fromIdx < insertAt ? insertAt - 1 : insertAt;
+    nextIds.splice(adjusted, 0, moved);
+
+    const champId = selectedChampionId;
+
+    // Optimistic reorder in UI
+    setLibrary((prev) => {
+      if (!prev) return prev;
+      const byId = new Map<string, ItemSet>();
+      const slots: number[] = [];
+      prev.itemSets.forEach((s, i) => {
+        if (s.championId === champId) {
+          byId.set(s.id, s);
+          slots.push(i);
+        }
+      });
+      const reordered = nextIds.map((id) => byId.get(id)).filter((s): s is ItemSet => Boolean(s));
+      if (reordered.length !== slots.length) return prev;
+      const nextAll = [...prev.itemSets];
+      slots.forEach((slot, i) => {
+        nextAll[slot] = reordered[i];
+      });
+      return { ...prev, itemSets: nextAll };
+    });
+
+    try {
+      const updatedSets = await bridge.reorderItemSets(champId, nextIds);
+      setLibrary((prev) => (prev ? { ...prev, itemSets: updatedSets } : prev));
     } catch (err: any) {
       pushToast(err?.message || String(err), 'error');
       await reloadLibrary();
@@ -1470,14 +1524,86 @@ export function App() {
             )}
 
             {activeTab === 'items' && champItemSets.length > 0 && (
-              <div className="pages-strip">
+              <div
+                className="pages-strip"
+                onDragOver={(e) => {
+                  if (!draggedItemSetId) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                }}
+                onDrop={(e) => {
+                  if (!draggedItemSetId) return;
+                  e.preventDefault();
+                  const lastSet = champItemSets[champItemSets.length - 1];
+                  const fromId = draggedItemSetId;
+                  setDraggedItemSetId(null);
+                  setItemSetDropTarget(null);
+                  if (lastSet && lastSet.id !== fromId) {
+                    void handleReorderItemSets(fromId, lastSet.id, 'after');
+                  }
+                }}
+              >
                 {champItemSets.map((is) => {
                   const effective = itemSetDrafts[is.id] ?? is;
                   const hasUnsaved = Boolean(itemSetDrafts[is.id]);
+                  const isDragging = draggedItemSetId === is.id;
+                  const isDropBefore =
+                    itemSetDropTarget?.id === is.id && itemSetDropTarget.position === 'before';
+                  const isDropAfter =
+                    itemSetDropTarget?.id === is.id && itemSetDropTarget.position === 'after';
+
                   return (
                     <button
                       key={is.id}
-                      className={`page-pill ${is.id === draftItemSet?.id ? 'active' : ''}`}
+                      className={`page-pill draggable-pill ${
+                        is.id === draftItemSet?.id ? 'active' : ''
+                      } ${isDragging ? 'is-dragging' : ''} ${
+                        isDropBefore ? 'drop-before' : ''
+                      } ${isDropAfter ? 'drop-after' : ''}`}
+                      draggable
+                      title={t('dragToReorder')}
+                      onDragStart={(e) => {
+                        setDraggedItemSetId(is.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', is.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!draggedItemSetId || draggedItemSetId === is.id) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = 'move';
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position: 'before' | 'after' =
+                          e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                        setItemSetDropTarget((prev) =>
+                          prev?.id === is.id && prev.position === position
+                            ? prev
+                            : { id: is.id, position },
+                        );
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setItemSetDropTarget((prev) => (prev?.id === is.id ? null : prev));
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!draggedItemSetId) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const fromId = draggedItemSetId;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position: 'before' | 'after' =
+                          e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                        setDraggedItemSetId(null);
+                        setItemSetDropTarget(null);
+                        if (fromId !== is.id) {
+                          void handleReorderItemSets(fromId, is.id, position);
+                        }
+                      }}
+                      onDragEnd={() => {
+                        setDraggedItemSetId(null);
+                        setItemSetDropTarget(null);
+                      }}
                       onClick={() => {
                         lastItemSetByChampRef.current[selectedChampionId] = is.id;
                         setActiveItemSetId(is.id);

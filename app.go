@@ -43,6 +43,7 @@ type App struct {
 	quitting              bool
 	simState              *lcu.ChampSelectState
 	inGame                bool
+	wasInChampSelect      bool
 	gameWindowRunning     bool
 	windowHidden          bool
 	overlayOpen           bool
@@ -374,13 +375,19 @@ func (a *App) startup(ctx context.Context) {
 			if a.ctx == nil {
 				return
 			}
+			realInChampSelect := snap.Phase == "ChampSelect" || snap.ChampSelect.Active
 			a.mu.Lock()
+			enteredChampSelect := realInChampSelect && !a.wasInChampSelect
+			a.wasInChampSelect = realInChampSelect
 			if a.simState != nil && !snap.ChampSelect.Active {
 				snap.ChampSelect = *a.simState
 				snap.Phase = "ChampSelect"
 			}
 			a.mu.Unlock()
 			wailsRuntime.EventsEmit(a.ctx, "lcu:status", snap)
+			if enteredChampSelect && a.store.GetSettings().ShowOnChampSelect {
+				go a.showAndFocusWindow()
+			}
 		},
 		OnChampLockedIn: func(cs lcu.ChampSelectState) {
 			a.handleAutoImportOnLockIn(cs)
@@ -599,6 +606,10 @@ func (a *App) DeleteItemSet(id string) error {
 	return a.store.DeleteItemSet(id)
 }
 
+func (a *App) ReorderItemSets(championID int, orderedIDs []string) ([]storage.ItemSet, error) {
+	return a.store.ReorderItemSets(championID, orderedIDs)
+}
+
 func (a *App) ExportLibraryJSON() (string, error) {
 	return a.store.ExportJSON()
 }
@@ -653,6 +664,22 @@ func (a *App) PullCurrentRunePageFromLCU(championID int) (storage.RunePage, erro
 	return a.store.SaveRunePage(page)
 }
 
+func (a *App) championNameByID(champID int, lang string) string {
+	if champID <= 0 || a.gameData == nil {
+		return ""
+	}
+	bundle, err := a.gameData.GetBundle(lang, false)
+	if err != nil || bundle == nil {
+		return ""
+	}
+	for _, c := range bundle.Champions {
+		if c.ID == champID {
+			return c.Name
+		}
+	}
+	return ""
+}
+
 func (a *App) ImportRunePageToLCU(pageID string) (ImportResult, error) {
 	if a.watcher == nil || a.watcher.Client() == nil {
 		return ImportResult{}, fmt.Errorf("el cliente de League of Legends no está abierto")
@@ -663,10 +690,32 @@ func (a *App) ImportRunePageToLCU(pageID string) (ImportResult, error) {
 		return ImportResult{}, fmt.Errorf("página de runas no encontrada")
 	}
 	settings := a.store.GetSettings()
+	status := a.watcher.Status()
 
-	created, err := client.ImportRunePage(page, settings.ManagedRunePageID, settings.ManagedRunePagePrefix)
+	targetChampID := page.ChampionID
+	if targetChampID <= 0 && status.ChampSelect.Active && status.ChampSelect.ChampionID > 0 {
+		targetChampID = status.ChampSelect.ChampionID
+	}
+	champName := a.championNameByID(targetChampID, settings.Language)
+
+	created, replacedPreferredSlot, err := client.ImportRunePage(
+		page,
+		champName,
+		settings.ManagedRunePageID,
+		a.store.GetLastManagedRunePageID(),
+		settings.ManagedRunePagePrefix,
+		settings.Language,
+	)
 	if err != nil {
 		return ImportResult{}, err
+	}
+
+	if created.ID > 0 {
+		_ = a.store.SetLastManagedRunePageID(created.ID)
+		if replacedPreferredSlot && settings.ManagedRunePageID > 0 && settings.ManagedRunePageID != created.ID {
+			settings.ManagedRunePageID = created.ID
+			_, _ = a.store.SaveSettings(settings)
+		}
 	}
 
 	res := ImportResult{
@@ -675,7 +724,6 @@ func (a *App) ImportRunePageToLCU(pageID string) (ImportResult, error) {
 	}
 
 	// Import summoner spells if configured and currently in Champ Select
-	status := a.watcher.Status()
 	if settings.AutoImportSpells && (page.Spell1ID > 0 || page.Spell2ID > 0) && status.Phase == "ChampSelect" {
 		if err := client.SetSummonerSpells(page.Spell1ID, page.Spell2ID, settings.FlashKey); err != nil {
 			res.Warning = "Runas importadas, pero no se pudieron cambiar los hechizos: " + err.Error()

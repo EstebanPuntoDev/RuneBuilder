@@ -145,3 +145,88 @@ func TestSaveRunePageAppendsAtEndAndReorderPersists(t *testing.T) {
 		t.Fatalf("expected other champion untouched, got %v", otherGot)
 	}
 }
+
+func TestReorderItemSetsAndShowOnChampSelectDefault(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+
+	if !store.GetSettings().ShowOnChampSelect {
+		t.Fatalf("expected ShowOnChampSelect default true")
+	}
+
+	s1, err := store.SaveItemSet(ItemSet{Title: "Set 1", ChampionID: 13})
+	if err != nil {
+		t.Fatalf("save s1 failed: %v", err)
+	}
+	s2, err := store.SaveItemSet(ItemSet{Title: "Set 2", ChampionID: 13})
+	if err != nil {
+		t.Fatalf("save s2 failed: %v", err)
+	}
+	other, err := store.SaveItemSet(ItemSet{Title: "Other", ChampionID: 103})
+	if err != nil {
+		t.Fatalf("save other failed: %v", err)
+	}
+	s3, err := store.SaveItemSet(ItemSet{Title: "Set 3", ChampionID: 13})
+	if err != nil {
+		t.Fatalf("save s3 failed: %v", err)
+	}
+
+	champOrder := func(lib Library, champID int) []string {
+		var ids []string
+		for _, is := range lib.ItemSets {
+			if is.ChampionID == champID {
+				ids = append(ids, is.ID)
+			}
+		}
+		return ids
+	}
+
+	desired := []string{s3.ID, s1.ID, s2.ID}
+	if _, err := store.ReorderItemSets(13, desired); err != nil {
+		t.Fatalf("ReorderItemSets failed: %v", err)
+	}
+
+	reloaded, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("reload NewStore failed: %v", err)
+	}
+	got := champOrder(reloaded.GetLibrary(), 13)
+	for i := range desired {
+		if got[i] != desired[i] {
+			t.Fatalf("expected reordered item sets %v, got %v", desired, got)
+		}
+	}
+	otherGot := champOrder(reloaded.GetLibrary(), 103)
+	if len(otherGot) != 1 || otherGot[0] != other.ID {
+		t.Fatalf("expected other champion item set untouched, got %v", otherGot)
+	}
+
+	// Legacy library.json without showOnChampSelect defaults to true, while explicit false is preserved
+	legacyDir := t.TempDir()
+	legacyJSON := `{"schemaVersion":1,"runePages":[],"itemSets":[],"settings":{"language":"es_ES","flashKey":"D"}}`
+	if err := os.WriteFile(filepath.Join(legacyDir, "library.json"), []byte(legacyJSON), 0o644); err != nil {
+		t.Fatalf("write legacy library failed: %v", err)
+	}
+	legacyStore, err := NewStore(legacyDir)
+	if err != nil {
+		t.Fatalf("load legacy store failed: %v", err)
+	}
+	if !legacyStore.GetSettings().ShowOnChampSelect {
+		t.Fatalf("expected legacy ShowOnChampSelect default true")
+	}
+	settings := legacyStore.GetSettings()
+	settings.ShowOnChampSelect = false
+	if _, err := legacyStore.SaveSettings(settings); err != nil {
+		t.Fatalf("save ShowOnChampSelect=false failed: %v", err)
+	}
+	reloadedLegacy, err := NewStore(legacyDir)
+	if err != nil {
+		t.Fatalf("reload legacy store failed: %v", err)
+	}
+	if reloadedLegacy.GetSettings().ShowOnChampSelect {
+		t.Fatalf("expected persisted ShowOnChampSelect=false")
+	}
+}
