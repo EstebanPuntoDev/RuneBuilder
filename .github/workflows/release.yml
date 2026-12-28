@@ -87,14 +87,14 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$numericVersion"
           Write-Host "Building RuneBuilder $tag (ProductVersion=$numericVersion)"
 
-      - name: Run Go tests
-        run: go test -v ./...
-
       - name: Build frontend
         working-directory: frontend
         run: |
           npm ci
           npm run build
+
+      - name: Run Go tests
+        run: go test -v ./...
 
       - name: Build Windows portable & NSIS installer
         run: |
