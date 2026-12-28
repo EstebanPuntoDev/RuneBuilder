@@ -1,0 +1,143 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versión para compilar (ej. 1.0.0)'
+        required: false
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows Installer & Portable
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+          $goBin = (go env GOPATH) + "\bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $goBin
+
+      - name: Ensure NSIS is available
+        run: |
+          $nsisDir = "C:\Program Files (x86)\NSIS"
+          if (Test-Path "$nsisDir\makensis.exe") {
+            Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
+          } elseif (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            if (Test-Path "$nsisDir\makensis.exe") {
+              Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
+            }
+          }
+
+      - name: Resolve version and update wails.json
+        id: meta
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+            $version = $tag -replace '^v', ''
+          } else {
+            $version = "${{ github.event.inputs.version }}"
+            if ([string]::IsNullOrWhiteSpace($version)) { $version = "1.0.0" }
+            $tag = "v$version"
+          }
+
+          # NSIS VIProductVersion expects 3-part X.Y.Z (it appends .0)
+          if ($version -match '^(\d+\.\d+\.\d+)') {
+            $numericVersion = $Matches[1]
+          } else {
+            $numericVersion = "1.0.0"
+          }
+
+          $wailsCfg = Get-Content -Raw -Path wails.json | ConvertFrom-Json
+          if (-not $wailsCfg.info) {
+            $wailsCfg | Add-Member -NotePropertyName info -NotePropertyValue ([pscustomobject]@{})
+          }
+          $wailsCfg.info.productVersion = $numericVersion
+          $wailsCfg | ConvertTo-Json -Depth 10 | Set-Content -Path wails.json -Encoding utf8
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$numericVersion"
+          Write-Host "Building RuneBuilder $tag (ProductVersion=$numericVersion)"
+
+      - name: Run Go tests
+        run: go test -v ./...
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Windows portable & NSIS installer
+        run: |
+          wails build -s -skipbindings -nsis -platform windows/amd64
+          Get-ChildItem -Path build/bin -File | Format-Table Name, Length
+
+      - name: Generate SHA-256 checksums
+        run: |
+          $files = @(
+            "build/bin/RuneBuilder-amd64-installer.exe",
+            "build/bin/RuneBuilder.exe"
+          )
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLower()
+            $name = Split-Path -Leaf $f
+            "$hash  $name"
+          }
+          $lines | Set-Content -Path build/bin/SHA256SUMS.txt -Encoding ascii
+          Get-Content build/bin/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: RuneBuilder-${{ steps.meta.outputs.tag }}-windows-amd64
+          path: |
+            build/bin/RuneBuilder-amd64-installer.exe
+            build/bin/RuneBuilder.exe
+            build/bin/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ## Instalación rápida (Windows 10 / 11 64-bit)
+
+            - **Instalador recomendado:** descarga `RuneBuilder-amd64-installer.exe` y ejecútalo (crea acceso directo en Escritorio/Menú Inicio e instala WebView2 automáticamente si faltara).
+            - **Versión portable:** descarga `RuneBuilder.exe` y ábrelo directamente sin instalar nada.
+
+            > **Nota sobre Windows SmartScreen:** al ser un proyecto independiente sin certificado comercial de firma de código, la primera vez Windows mostrará *"Windows protegió su PC"*. Pulsa **Más información → Ejecutar de todas formas**.
+          files: |
+            build/bin/RuneBuilder-amd64-installer.exe
+            build/bin/RuneBuilder.exe
+            build/bin/SHA256SUMS.txt

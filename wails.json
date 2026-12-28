@@ -9,5 +9,12 @@
   "author": {
     "name": "Esteban Garcia",
     "email": "58041676+EstebanPuntoDev@users.noreply.github.com"
+  },
+  "info": {
+    "companyName": "EstebanPuntoDev",
+    "productName": "RuneBuilder",
+    "productVersion": "1.0.0",
+    "copyright": "Copyright (c) 2026 Esteban Garcia",
+    "comments": "Gestor ultraligero de runas, builds y guías para League of Legends"
   }
 }
