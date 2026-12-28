@@ -39,19 +39,6 @@ Tienes dos opciones:
 
 ---
 
-## Publicar una nueva versión (GitHub Actions)
-
-El workflow [.github/workflows/release.yml](.github/workflows/release.yml) compila automáticamente el **instalador NSIS** y el **ejecutable portable** en `windows-latest` y crea la Release en GitHub al subir un tag `vX.Y.Z`:
-
-```powershell
-git tag v1.0.0
-git push origin v1.0.0
-```
-
-También puedes lanzar compilaciones de prueba manualmente desde la pestaña **Actions → Release Windows → Run workflow**.
-
----
-
 ## Desarrollo local
 
 Requisitos: Go (1.26+), Node.js (20+) y Wails v2 CLI (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2`).
