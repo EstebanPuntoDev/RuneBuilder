@@ -31,6 +31,7 @@ import {
   type RunePage,
   type Settings,
   type SkillCappedGuide,
+  type UpdateStatus,
 } from './types/models';
 import { TitleBar } from './components/TitleBar';
 import { Sidebar } from './components/Sidebar';
@@ -184,6 +185,11 @@ export function App() {
   const [syncingItems, setSyncingItems] = useState(false);
   const [loadError, setLoadError] = useState<string>('');
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
+    state: 'idle',
+    currentVersion: '1.0.0',
+    progress: 0,
+  });
 
   const lastAutoSwitchedChamp = useRef<number>(0);
   const lastRunePageByChampRef = useRef<Record<number, string>>({});
@@ -273,14 +279,28 @@ export function App() {
         setLibrary(lib);
         setZoomPercent(clampZoom(lib.settings.zoomPercent));
 
-        const [bundle, status] = await Promise.all([
+        const [bundle, status, updStatus, justUpdated] = await Promise.all([
           bridge.getGameData(lib.settings.language, false),
           bridge.getLCUStatus(),
+          bridge.getUpdateStatus().catch(() => ({
+            state: 'idle' as const,
+            currentVersion: '1.0.0',
+            progress: 0,
+          })),
+          bridge.wasJustUpdated().catch(() => false),
         ]);
         if (!active) return;
         setGameData(bundle);
         setLcuStatus(status);
+        setUpdateStatus(updStatus);
         setDormant(status.inGame && lib.settings.dormantModeInGame);
+        if (justUpdated) {
+          const tInit = getTranslator(lib.settings.language);
+          pushToast(
+            tInit('toastUpdatedSuccess', { v: updStatus.currentVersion || '1.0.0' }),
+            'success',
+          );
+        }
 
         // Select first champion that already has saved pages, or first favorite, or General
         if (lib.runePages.length > 0) {
@@ -335,11 +355,18 @@ export function App() {
       }
     });
 
+    const unsubUpdater = bridge.onEvent('updater:status', (st: UpdateStatus) => {
+      if (st) {
+        setUpdateStatus(st);
+      }
+    });
+
     return () => {
       unsubStatus();
       unsubDormant();
       unsubAutoImport();
       unsubOverlay();
+      unsubUpdater();
     };
   }, [pushToast]);
 
@@ -1102,6 +1129,23 @@ export function App() {
     }
   };
 
+  const handleCheckUpdates = async () => {
+    try {
+      const st = await bridge.checkForUpdates(true);
+      setUpdateStatus(st);
+    } catch (err: any) {
+      pushToast(err?.message || String(err), 'error');
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    try {
+      await bridge.installPendingUpdate();
+    } catch (err: any) {
+      pushToast(err?.message || String(err), 'error');
+    }
+  };
+
   const handleForceRefreshData = async () => {
     try {
       const bundle = await bridge.getGameData(language, true);
@@ -1227,6 +1271,8 @@ export function App() {
         lcuStatus={lcuStatus}
         activeChamp={csChampion}
         language={language}
+        updateStatus={updateStatus}
+        onInstallUpdate={handleInstallUpdate}
         onToggleLanguage={() => {
           if (!library) return;
           void handleUpdateSettings({
@@ -1751,7 +1797,10 @@ export function App() {
           settings={library.settings}
           champions={gameData.champions}
           lcuConnected={lcuStatus.connected}
+          updateStatus={updateStatus}
           onUpdateSettings={handleUpdateSettings}
+          onCheckUpdates={handleCheckUpdates}
+          onInstallUpdate={handleInstallUpdate}
           onForceRefreshData={handleForceRefreshData}
           onExportBackup={handleExportBackup}
           onImportBackup={handleImportBackup}

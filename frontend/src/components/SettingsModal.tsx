@@ -18,6 +18,7 @@ import {
   type Champion,
   type LCURunePage,
   type Settings,
+  type UpdateStatus,
 } from '../types/models';
 import type { TranslationKey } from '../i18n/translations';
 import { bridge } from '../api/bridge';
@@ -26,7 +27,10 @@ interface SettingsModalProps {
   settings: Settings;
   champions: Champion[];
   lcuConnected: boolean;
+  updateStatus: UpdateStatus;
   onUpdateSettings: (next: Settings) => Promise<void>;
+  onCheckUpdates: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
   onForceRefreshData: () => Promise<void>;
   onExportBackup: () => Promise<void>;
   onImportBackup: (rawJson: string) => Promise<void>;
@@ -38,7 +42,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   champions,
   lcuConnected,
+  updateStatus,
   onUpdateSettings,
+  onCheckUpdates,
+  onInstallUpdate,
   onForceRefreshData,
   onExportBackup,
   onImportBackup,
@@ -345,6 +352,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <Eye size={13} />
                   {t('overlayTestBtn')}
                 </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Automatic Updates */}
+          <section className="settings-section">
+            <div className="settings-section-title">{t('secUpdates')}</div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-label">{t('autoUpdateLabel')}</div>
+                <div className="setting-desc">{t('autoUpdateDesc')}</div>
+              </div>
+              <button
+                className={`switch ${settings.autoUpdate ? 'on' : ''}`}
+                onClick={() => patch({ autoUpdate: !settings.autoUpdate })}
+              />
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-label">
+                  {t('appVersionLabel')}: v{updateStatus.currentVersion || '1.0.0'}
+                </div>
+                <div className="setting-desc">
+                  {updateStatus.state === 'checking'
+                    ? t('checkingUpdates')
+                    : updateStatus.state === 'up_to_date'
+                      ? t('updateUpToDate')
+                      : updateStatus.state === 'downloading'
+                        ? t('updateDownloading', {
+                            v: updateStatus.latestVersion || '',
+                            p: updateStatus.progress ?? 0,
+                          })
+                        : updateStatus.state === 'restarting'
+                          ? t('updateRestarting', { v: updateStatus.latestVersion || '' })
+                          : updateStatus.state === 'error' && updateStatus.error
+                            ? updateStatus.error
+                            : updateStatus.latestVersion &&
+                                (updateStatus.state === 'available' || updateStatus.state === 'ready')
+                              ? `v${updateStatus.latestVersion}`
+                              : ''}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {updateStatus.state === 'available' || updateStatus.state === 'ready' ? (
+                  <button className="btn btn-brass" onClick={onInstallUpdate}>
+                    <Download size={13} />
+                    {updateStatus.state === 'ready'
+                      ? t('updateReadyBtn', { v: updateStatus.latestVersion || '' })
+                      : t('updateAvailableBtn', { v: updateStatus.latestVersion || '' })}
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-secondary"
+                    disabled={
+                      updateStatus.state === 'checking' ||
+                      updateStatus.state === 'downloading' ||
+                      updateStatus.state === 'restarting'
+                    }
+                    onClick={onCheckUpdates}
+                  >
+                    <RefreshCw
+                      size={13}
+                      className={
+                        updateStatus.state === 'checking' || updateStatus.state === 'downloading'
+                          ? 'spin'
+                          : ''
+                      }
+                    />
+                    {updateStatus.state === 'checking'
+                      ? t('checkingUpdates')
+                      : t('checkUpdatesBtn')}
+                  </button>
+                )}
               </div>
             </div>
           </section>

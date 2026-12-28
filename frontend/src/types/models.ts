@@ -145,6 +145,7 @@ export interface Settings {
   hideToTrayInGame: boolean;
   showOnChampSelect: boolean;
   dormantModeInGame: boolean;
+  autoUpdate: boolean;
   overlayEnabled: boolean;
   overlayHotkey: 'Ctrl+X' | 'Alt+X' | 'Ctrl+Shift+X' | 'F9';
   favoriteChampionIds: number[];
@@ -267,4 +268,27 @@ export interface SkillCappedGuide {
   skillGuide?: SkillCappedSkillGuide | null;
   itemNotes: SkillCappedItemNote[];
   advancedNotes: SkillCappedItemNote[];
+}
+
+export type UpdateState =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'restarting'
+  | 'error';
+
+export interface UpdateStatus {
+  state: UpdateState;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseUrl?: string;
+  releaseNotes?: string;
+  downloadUrl?: string;
+  installerUrl?: string;
+  checksumUrl?: string;
+  progress: number;
+  error?: string;
 }

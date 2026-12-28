@@ -1,6 +1,6 @@
 import React from 'react';
-import { Minus, Search, Settings as SettingsIcon, Square, X } from 'lucide-react';
-import type { Champion, LCUStatus } from '../types/models';
+import { ArrowDownCircle, Minus, RefreshCw, Search, Settings as SettingsIcon, Square, X } from 'lucide-react';
+import type { Champion, LCUStatus, UpdateStatus } from '../types/models';
 import type { TranslationKey } from '../i18n/translations';
 import { bridge } from '../api/bridge';
 
@@ -10,6 +10,8 @@ interface TitleBarProps {
   lcuStatus: LCUStatus;
   activeChamp?: Champion;
   language: 'es_ES' | 'en_US';
+  updateStatus?: UpdateStatus;
+  onInstallUpdate?: () => void;
   onToggleLanguage: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
@@ -22,6 +24,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   lcuStatus,
   activeChamp,
   language,
+  updateStatus,
+  onInstallUpdate,
   onToggleLanguage,
   onOpenSearch,
   onOpenSettings,
@@ -104,6 +108,37 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       </div>
 
       <div className="titlebar-right no-drag">
+        {updateStatus &&
+          (updateStatus.state === 'available' ||
+            updateStatus.state === 'downloading' ||
+            updateStatus.state === 'ready' ||
+            updateStatus.state === 'restarting') && (
+            <button
+              className={`update-pill ${updateStatus.state === 'downloading' || updateStatus.state === 'restarting' ? 'busy' : ''}`}
+              disabled={updateStatus.state === 'downloading' || updateStatus.state === 'restarting'}
+              onClick={onInstallUpdate}
+              title={updateStatus.releaseNotes || undefined}
+            >
+              {updateStatus.state === 'downloading' || updateStatus.state === 'restarting' ? (
+                <RefreshCw size={12} className="spin" />
+              ) : (
+                <ArrowDownCircle size={13} />
+              )}
+              <span>
+                {updateStatus.state === 'downloading'
+                  ? t('updateDownloading', {
+                      v: updateStatus.latestVersion || '',
+                      p: updateStatus.progress ?? 0,
+                    })
+                  : updateStatus.state === 'restarting'
+                    ? t('updateRestarting', { v: updateStatus.latestVersion || '' })
+                    : updateStatus.state === 'ready'
+                      ? t('updateReadyBtn', { v: updateStatus.latestVersion || '' })
+                      : t('updateAvailableBtn', { v: updateStatus.latestVersion || '' })}
+              </span>
+            </button>
+          )}
+
         <button className="title-btn" onClick={onOpenSearch} title={t('quickSearch')}>
           <Search size={13} />
           <span className="kbd-hint">{t('searchShortcut')}</span>

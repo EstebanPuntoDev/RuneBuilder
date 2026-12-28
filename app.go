@@ -15,6 +15,7 @@ import (
 	"RuneBuilder/internal/skillcapped"
 	"RuneBuilder/internal/storage"
 	"RuneBuilder/internal/tray"
+	"RuneBuilder/internal/updater"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -38,6 +39,9 @@ type App struct {
 	hotkeyMgr     *hotkey.Manager
 	instanceGuard *singleinstance.Guard
 	skillCapped   *skillcapped.Service
+	updaterSvc    *updater.Service
+	appVersion    string
+	justUpdated   bool
 
 	mu                    sync.Mutex
 	quitting              bool
@@ -55,9 +59,14 @@ type App struct {
 	overlayPrevHidden     bool
 	overlayPrevMaximised  bool
 	overlayPrevForeground uintptr
+
+	updateStatus      updater.Status
+	stagedUpdatePath  string
+	stagedIsInstaller bool
+	updateBusy        bool
 }
 
-func NewApp() *App {
+func NewApp(version string, justUpdated bool) *App {
 	baseDir, err := os.UserConfigDir()
 	if err != nil || baseDir == "" {
 		baseDir = "."
@@ -71,11 +80,23 @@ func NewApp() *App {
 		store, _ = storage.NewStore(".")
 	}
 
+	ver := updater.NormalizeVersion(version)
+	if ver == "" {
+		ver = "1.0.0"
+	}
+
 	return &App{
 		appDataDir:  appDir,
 		gameData:    gamedata.NewService(appDir),
 		store:       store,
 		skillCapped: skillcapped.NewService(),
+		updaterSvc:  updater.NewService(),
+		appVersion:  ver,
+		justUpdated: justUpdated,
+		updateStatus: updater.Status{
+			State:          updater.StateIdle,
+			CurrentVersion: ver,
+		},
 	}
 }
 
@@ -417,6 +438,29 @@ func (a *App) startup(ctx context.Context) {
 		},
 	})
 	a.watcher.Start(watchCtx)
+
+	// Background auto-update check (4s after launch, then every 4 hours when idle)
+	go func() {
+		timer := time.NewTimer(4 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-watchCtx.Done():
+			return
+		case <-timer.C:
+			a.runUpdateCheck(watchCtx, false)
+		}
+
+		ticker := time.NewTicker(4 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watchCtx.Done():
+				return
+			case <-ticker.C:
+				a.runUpdateCheck(watchCtx, false)
+			}
+		}
+	}()
 }
 
 func (a *App) beforeClose(ctx context.Context) bool {
@@ -787,4 +831,249 @@ func (a *App) StopSimulation() lcu.StatusSnapshot {
 		wailsRuntime.EventsEmit(a.ctx, "lcu:status", snap)
 	}
 	return snap
+}
+
+// --- Auto-Updater Bindings & Lifecycle ---
+
+func (a *App) GetAppVersion() string {
+	return a.appVersion
+}
+
+func (a *App) WasJustUpdated() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	v := a.justUpdated
+	a.justUpdated = false
+	return v
+}
+
+func (a *App) GetUpdateStatus() updater.Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.updateStatus
+}
+
+func (a *App) setUpdateStatus(st updater.Status) {
+	a.mu.Lock()
+	a.updateStatus = st
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx != nil {
+		wailsRuntime.EventsEmit(ctx, "updater:status", st)
+	}
+}
+
+func (a *App) isBusyInLeague() bool {
+	a.mu.Lock()
+	busy := a.inGame || a.gameWindowRunning || a.wasInChampSelect
+	a.mu.Unlock()
+	return busy
+}
+
+func (a *App) CheckForUpdates(manual bool) updater.Status {
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return a.runUpdateCheck(ctx, manual)
+}
+
+func (a *App) runUpdateCheck(ctx context.Context, manual bool) updater.Status {
+	if a.updaterSvc == nil {
+		return a.GetUpdateStatus()
+	}
+
+	// Never trigger background network checks during an active match or Champ Select
+	if !manual && a.isBusyInLeague() {
+		return a.GetUpdateStatus()
+	}
+
+	a.mu.Lock()
+	if a.updateBusy {
+		cur := a.updateStatus
+		a.mu.Unlock()
+		return cur
+	}
+	if a.stagedUpdatePath != "" && a.updateStatus.State == updater.StateReady {
+		cur := a.updateStatus
+		a.mu.Unlock()
+		return cur
+	}
+	a.updateBusy = true
+	a.mu.Unlock()
+
+	defer func() {
+		a.mu.Lock()
+		a.updateBusy = false
+		a.mu.Unlock()
+	}()
+
+	a.setUpdateStatus(updater.Status{
+		State:          updater.StateChecking,
+		CurrentVersion: a.appVersion,
+	})
+
+	st, err := a.updaterSvc.CheckLatest(ctx, a.appVersion)
+	if err != nil {
+		// On automatic background checks, fail silently back to idle so offline users aren't bothered
+		if !manual {
+			st = updater.Status{
+				State:          updater.StateIdle,
+				CurrentVersion: a.appVersion,
+			}
+		}
+		a.setUpdateStatus(st)
+		return st
+	}
+
+	a.setUpdateStatus(st)
+
+	// If an update is available and auto-update is enabled, download & apply automatically when idle
+	if st.State == updater.StateAvailable && a.store.GetSettings().AutoUpdate && !manual {
+		go a.downloadAndApply(ctx, st, true)
+	}
+
+	return st
+}
+
+func (a *App) InstallPendingUpdate() error {
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	a.mu.Lock()
+	st := a.updateStatus
+	staged := a.stagedUpdatePath
+	isInstaller := a.stagedIsInstaller
+	busy := a.updateBusy
+	a.mu.Unlock()
+
+	if staged != "" {
+		return a.applyAndRestart(st, staged, isInstaller)
+	}
+	if busy {
+		return nil
+	}
+
+	if st.State != updater.StateAvailable && st.State != updater.StateReady {
+		checked := a.runUpdateCheck(ctx, true)
+		if checked.State != updater.StateAvailable {
+			if checked.State == updater.StateError && checked.Error != "" {
+				return fmt.Errorf("%s", checked.Error)
+			}
+			return nil
+		}
+		st = checked
+	}
+
+	go a.downloadAndApply(ctx, st, false)
+	return nil
+}
+
+func (a *App) downloadAndApply(ctx context.Context, st updater.Status, automatic bool) {
+	a.mu.Lock()
+	if a.updateBusy {
+		a.mu.Unlock()
+		return
+	}
+	a.updateBusy = true
+	a.mu.Unlock()
+
+	dlStatus := st
+	dlStatus.State = updater.StateDownloading
+	dlStatus.Progress = 0
+	a.setUpdateStatus(dlStatus)
+
+	stagedPath, isInstaller, err := a.updaterSvc.DownloadAndStage(ctx, st, func(pct int) {
+		progressStatus := dlStatus
+		progressStatus.Progress = pct
+		a.setUpdateStatus(progressStatus)
+	})
+	if err != nil {
+		a.mu.Lock()
+		a.updateBusy = false
+		a.mu.Unlock()
+		if automatic {
+			// Keep update available so user can retry manually
+			retrySt := st
+			retrySt.State = updater.StateAvailable
+			retrySt.Error = err.Error()
+			a.setUpdateStatus(retrySt)
+		} else {
+			errSt := st
+			errSt.State = updater.StateError
+			errSt.Error = err.Error()
+			a.setUpdateStatus(errSt)
+		}
+		return
+	}
+
+	readySt := st
+	readySt.State = updater.StateReady
+	readySt.Progress = 100
+	a.mu.Lock()
+	a.stagedUpdatePath = stagedPath
+	a.stagedIsInstaller = isInstaller
+	a.updateBusy = false
+	a.mu.Unlock()
+	a.setUpdateStatus(readySt)
+
+	// If triggered automatically while user entered Champ Select or a match, or if installer requires UAC,
+	// keep it staged and let the user apply with 1 click whenever convenient.
+	if automatic && (a.isBusyInLeague() || isInstaller) {
+		return
+	}
+
+	// Brief pause so the user sees the notification before restarting cleanly
+	restartingSt := readySt
+	restartingSt.State = updater.StateRestarting
+	a.setUpdateStatus(restartingSt)
+	time.Sleep(1500 * time.Millisecond)
+
+	if err := a.applyAndRestart(readySt, stagedPath, isInstaller); err != nil {
+		errSt := readySt
+		errSt.State = updater.StateError
+		errSt.Error = err.Error()
+		a.setUpdateStatus(errSt)
+	}
+}
+
+func (a *App) applyAndRestart(st updater.Status, stagedPath string, isInstaller bool) error {
+	launchPath, err := updater.ApplyStagedUpdate(stagedPath, isInstaller)
+	if err != nil {
+		return err
+	}
+
+	restartingSt := st
+	restartingSt.State = updater.StateRestarting
+	a.setUpdateStatus(restartingSt)
+
+	a.mu.Lock()
+	a.quitting = true
+	a.stagedUpdatePath = ""
+	a.stagedIsInstaller = false
+	guard := a.instanceGuard
+	a.instanceGuard = nil
+	a.mu.Unlock()
+
+	// Release OS resources BEFORE launching the new instance so single-instance never prompts
+	if a.hotkeyMgr != nil {
+		a.hotkeyMgr.Stop()
+	}
+	if a.trayMgr != nil {
+		a.trayMgr.Stop()
+	}
+	if guard != nil {
+		guard.Close()
+	}
+
+	if err := updater.LaunchUpdatedProcess(launchPath, isInstaller); err != nil {
+		return err
+	}
+
+	if a.ctx != nil {
+		wailsRuntime.Quit(a.ctx)
+	}
+	return nil
 }

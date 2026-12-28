@@ -33,6 +33,7 @@ Tienes dos opciones:
   - Importación en 1 clic o auto-importación al fijar tu página marcada como `★ Principal`.
   - Nombra la página en LoL como **`Campeón - Nombre`** (ej. `Ryze - Recomendada`) reutilizando siempre su hueco editable dedicado sin tocar tus otras páginas ni las predefinidas de Riot.
 - **Cero lag en partida:** Ejecutable nativo ligero (~12 MB), sin Electron ni Overwolf, caché local por parche (`%AppData%\RuneBuilder\`), **Modo Dormido automático**, **Bandeja del sistema (*System Tray*)**, instancia única y zoom configurable (`Ctrl +` / `Ctrl −` / `Ctrl 0`).
+- **Actualizaciones automáticas:** Al abrir la app, busca nuevas versiones en GitHub Releases, verifica la integridad SHA-256, actualiza el ejecutable automáticamente (sin interrumpir nunca una partida ni Selección de Campeón) y reinicia en la nueva versión.
 - **Compartir builds con amigos:** Exporta e importa toda tu biblioteca en un clic desde **Ajustes → Exportar / Importar biblioteca (JSON)**.
 - **Idiomas:** Español (`es_ES`) e Inglés (`en_US`) tanto en interfaz como en datos oficiales de Riot.
 
@@ -64,5 +65,5 @@ npm.cmd --prefix frontend run build
 wails build -s -skipbindings
 
 # Compilar también el instalador NSIS (requiere NSIS instalado)
-wails build -s -skipbindings -nsis
+wails build -s -skipbindings -nsis -installscope user
 ```

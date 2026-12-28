@@ -30,6 +30,13 @@ Unicode true
 ####
 ## !define REQUEST_EXECUTION_LEVEL "admin"            # Default "admin"  see also https://nsis.sourceforge.io/Docs/Chapter4.html
 ####
+## Default to per-user execution level so automatic updates can replace
+## RuneBuilder.exe silently in %LocalAppData%\Programs\RuneBuilder without UAC.
+####
+!ifndef REQUEST_EXECUTION_LEVEL
+    !define REQUEST_EXECUTION_LEVEL "user"
+!endif
+####
 ## Include the wails tools
 ####
 !include "wails_tools.nsh"

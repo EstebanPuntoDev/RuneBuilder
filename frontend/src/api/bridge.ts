@@ -8,6 +8,7 @@ import type {
   RunePage,
   Settings,
   SkillCappedGuide,
+  UpdateStatus,
 } from '../types/models';
 
 interface WailsAppAPI {
@@ -43,6 +44,11 @@ interface WailsAppAPI {
   QuitApp(): Promise<void>;
   ToggleNotesOverlay(): Promise<boolean>;
   CloseNotesOverlay(): Promise<void>;
+  GetAppVersion(): Promise<string>;
+  WasJustUpdated(): Promise<boolean>;
+  GetUpdateStatus(): Promise<UpdateStatus>;
+  CheckForUpdates(manual: boolean): Promise<UpdateStatus>;
+  InstallPendingUpdate(): Promise<void>;
 }
 
 declare global {
@@ -99,6 +105,11 @@ export const bridge = {
   quitApp: () => window.go?.main?.App?.QuitApp(),
   toggleNotesOverlay: () => window.go?.main?.App?.ToggleNotesOverlay(),
   closeNotesOverlay: () => window.go?.main?.App?.CloseNotesOverlay(),
+  getAppVersion: () => getApp().GetAppVersion(),
+  wasJustUpdated: () => getApp().WasJustUpdated(),
+  getUpdateStatus: () => getApp().GetUpdateStatus(),
+  checkForUpdates: (manual = true) => getApp().CheckForUpdates(manual),
+  installPendingUpdate: () => getApp().InstallPendingUpdate(),
   onEvent: (eventName: string, callback: (...data: any[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {
       return window.runtime.EventsOn(eventName, callback);

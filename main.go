@@ -2,8 +2,10 @@ package main
 
 import (
 	"embed"
+	"os"
 
 	"RuneBuilder/internal/singleinstance"
+	"RuneBuilder/internal/updater"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -14,8 +16,21 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+// appVersion is overridden at build time in CI via -ldflags "-X main.appVersion=X.Y.Z"
+var appVersion = "1.0.0"
+
 func main() {
-	app := NewApp()
+	go updater.CleanupOldExecutable()
+
+	justUpdated := false
+	for _, arg := range os.Args[1:] {
+		if arg == "--updated" {
+			justUpdated = true
+			break
+		}
+	}
+
+	app := NewApp(appVersion, justUpdated)
 
 	guard, ok := singleinstance.AcquireOrPrompt(app.preferredLanguage())
 	if !ok {

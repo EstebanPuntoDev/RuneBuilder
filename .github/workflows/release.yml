@@ -98,7 +98,8 @@ jobs:
 
       - name: Build Windows portable & NSIS installer
         run: |
-          wails build -s -skipbindings -nsis -platform windows/amd64
+          $ver = "${{ steps.meta.outputs.version }}"
+          wails build -s -skipbindings -nsis -installscope user -platform windows/amd64 -ldflags "-X main.appVersion=$ver"
           Get-ChildItem -Path build/bin -File | Format-Table Name, Length
 
       - name: Generate SHA-256 checksums

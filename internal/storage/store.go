@@ -85,6 +85,7 @@ type Settings struct {
 	HideToTrayInGame      bool   `json:"hideToTrayInGame"`
 	ShowOnChampSelect     bool   `json:"showOnChampSelect"`
 	DormantModeInGame     bool   `json:"dormantModeInGame"`
+	AutoUpdate            bool   `json:"autoUpdate"`
 	OverlayEnabled        bool   `json:"overlayEnabled"`
 	OverlayHotkey         string `json:"overlayHotkey"` // "Ctrl+X" | "Alt+X" | "Ctrl+Shift+X" | "F9"
 	FavoriteChampionIDs   []int  `json:"favoriteChampionIds"`
@@ -118,6 +119,7 @@ func DefaultSettings() Settings {
 		HideToTrayInGame:      true,
 		ShowOnChampSelect:     true,
 		DormantModeInGame:     true,
+		AutoUpdate:            true,
 		OverlayEnabled:        true,
 		OverlayHotkey:         "Ctrl+X",
 		FavoriteChampionIDs:   []int{},
@@ -185,6 +187,9 @@ func (s *Store) load() error {
 	}
 	if !bytes.Contains(data, []byte(`"showOnChampSelect"`)) {
 		lib.Settings.ShowOnChampSelect = true
+	}
+	if !bytes.Contains(data, []byte(`"autoUpdate"`)) {
+		lib.Settings.AutoUpdate = true
 	}
 	if lib.Settings.FavoriteChampionIDs == nil {
 		lib.Settings.FavoriteChampionIDs = []int{}
